@@ -6,26 +6,29 @@ import type {
   GestureFrame,
   InstrumentPreset,
   PitchMode,
-  ScaleName
+  ScaleName,
+  StageMode,
+  VrInstrumentZoneId
 } from './shared/contracts';
 import { CanvasOverlay } from './ui/canvasOverlay';
 import { GestureHudController } from './ui/gestureHud';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
+import { VrInstrumentStage } from './ui/vrInstruments';
 import { HandTracker } from './vision/handTracker';
 
 const PRESETS: Array<{ id: InstrumentPreset; label: string }> = [
+  { id: 'drum-kit', label: 'Drum Kit' },
   { id: 'warm-pad', label: 'Warm Pad' },
   { id: 'electric-piano', label: 'Electric Piano' },
   { id: 'plucked-harp', label: 'Plucked Harp' },
-  { id: 'bass-lead', label: 'Bass Lead' },
-  { id: 'drum-kit', label: 'Drum Kit' }
+  { id: 'bass-lead', label: 'Bass Lead' }
 ];
 
 const SCALES: Array<{ id: ScaleName; label: string }> = [
+  { id: 'dorian', label: 'Jazz Dorian' },
   { id: 'minor-pentatonic', label: 'Minor Pent.' },
   { id: 'major-pentatonic', label: 'Major Pent.' },
   { id: 'major', label: 'Major' },
-  { id: 'dorian', label: 'Dorian' },
   { id: 'chromatic', label: 'Chromatic' }
 ];
 
@@ -56,28 +59,31 @@ function formatErrorMessage(err: unknown): string {
   if (typeof err === 'string' && err.trim().length > 0) {
     return err;
   }
-  return 'Camera unavailable. Use the Touch Pad to play.';
+  return 'Camera unavailable. Tap any VR pad or open Pad to play.';
 }
 
 function initStudio(): void {
   const stageViewportEl = getRequiredElement<HTMLElement>('stage-viewport');
   const videoEl = getRequiredElement<HTMLVideoElement>('camera-video');
   const canvasEl = getRequiredElement<HTMLCanvasElement>('gesture-canvas');
+  const vrStageEl = getRequiredElement<HTMLElement>('vr-stage');
   const stagePlaceholderEl = getRequiredElement<HTMLDivElement>('stage-placeholder');
   const stageErrorEl = getRequiredElement<HTMLDivElement>('stage-error');
 
   const statusPillEl = getRequiredElement<HTMLSpanElement>('status-pill');
   const statusTextEl = getRequiredElement<HTMLSpanElement>('status-text');
+  const audioUnlockPillEl = getRequiredElement<HTMLSpanElement>('audio-unlock-pill');
   const toggleBtnEl = getRequiredElement<HTMLButtonElement>('toggle-studio-btn');
   const toggleLabelEl = getRequiredElement<HTMLSpanElement>('toggle-studio-label');
-  const flipBtnEl = getRequiredElement<HTMLButtonElement>('flip-camera-btn');
   const fullscreenBtnEl = getRequiredElement<HTMLButtonElement>('fullscreen-btn');
   const fullscreenLabelEl = getRequiredElement<HTMLSpanElement>('fullscreen-label');
   const padDrawerBtnEl = getRequiredElement<HTMLButtonElement>('pad-drawer-btn');
   const closePadDrawerBtnEl = getRequiredElement<HTMLButtonElement>('close-pad-drawer-btn');
   const touchPadDrawerEl = getRequiredElement<HTMLElement>('touch-pad-drawer');
 
-  // On-Screen Gesture-Controllable Setting Tiles
+  // Gesture-Controllable Top Setting Tiles
+  const tileStageModeEl = getRequiredElement<HTMLButtonElement>('tile-stage-mode');
+  const tileStageModeValEl = getRequiredElement<HTMLSpanElement>('tile-stage-mode-value');
   const tilePresetEl = getRequiredElement<HTMLButtonElement>('tile-preset');
   const tilePresetValEl = getRequiredElement<HTMLSpanElement>('tile-preset-value');
   const tileScaleEl = getRequiredElement<HTMLButtonElement>('tile-scale');
@@ -86,6 +92,8 @@ function initStudio(): void {
   const tilePitchModeValEl = getRequiredElement<HTMLSpanElement>('tile-pitch-mode-value');
   const tilePulseEl = getRequiredElement<HTMLButtonElement>('tile-pulse');
   const tilePulseValEl = getRequiredElement<HTMLSpanElement>('tile-pulse-value');
+  const tileFlipCamEl = getRequiredElement<HTMLButtonElement>('tile-flip-cam');
+  const tileFlipCamValEl = getRequiredElement<HTMLSpanElement>('tile-flip-cam-value');
 
   const noteBadgeEl = getRequiredElement<HTMLDivElement>('note-badge');
   const noteLabelEl = getRequiredElement<HTMLSpanElement>('note-label');
@@ -104,17 +112,26 @@ function initStudio(): void {
   const touchPadEl = getRequiredElement<HTMLDivElement>('touch-pad');
   const touchPadCanvasEl = getRequiredElement<HTMLCanvasElement>('touch-pad-canvas');
 
+  const vrZoneElements = new Map<VrInstrumentZoneId, HTMLElement>();
+  for (const el of document.querySelectorAll<HTMLElement>('[data-vr-zone]')) {
+    const zoneId = el.dataset.vrZone as VrInstrumentZoneId | undefined;
+    if (zoneId) {
+      vrZoneElements.set(zoneId, el);
+    }
+  }
+
   const synth = new SynthEngine({
-    preset: 'warm-pad',
-    scale: 'minor-pentatonic',
+    preset: 'drum-kit',
+    scale: 'dorian',
     pitchMode: 'quantized',
-    arpeggioPulse: true
+    arpeggioPulse: false
   });
 
+  let stageMode: StageMode = 'vr-stage';
   let presetIndex = 0;
   let scaleIndex = 0;
   let pitchMode: PitchMode = 'quantized';
-  let pulseEnabled = true;
+  let pulseEnabled = false;
 
   let facingMode: CameraFacingMode = 'user';
   let isCameraRunning = false;
@@ -126,6 +143,36 @@ function initStudio(): void {
     toneNorm: 0.5,
     active: false
   };
+
+  function refreshAudioUnlockBanner(): void {
+    audioUnlockPillEl.hidden = synth.isContextRunning();
+  }
+
+  async function tryUnlockAudio(): Promise<void> {
+    try {
+      await synth.unlockAudio();
+    } catch {
+      // Browser autoplay policy may suspend until first user interaction
+    }
+    refreshAudioUnlockBanner();
+  }
+
+  // Automatic silent unlock on first tap/key anywhere if the browser suspended audio on load
+  const handleGlobalGestureUnlock = () => {
+    void tryUnlockAudio();
+  };
+  window.addEventListener('pointerdown', handleGlobalGestureUnlock, { passive: true });
+  window.addEventListener('keydown', handleGlobalGestureUnlock, { passive: true });
+
+  function toggleStageMode(): void {
+    stageMode = stageMode === 'vr-stage' ? 'air-synth' : 'vr-stage';
+    const isVr = stageMode === 'vr-stage';
+    vrStageEl.hidden = !isVr;
+    vrStage.setEnabled(isVr);
+    tileStageModeEl.classList.toggle('is-on', isVr);
+    tileStageModeValEl.textContent = isVr ? 'VR Stage' : 'Free Synth';
+    synth.releaseAll();
+  }
 
   function cyclePreset(): void {
     presetIndex = (presetIndex + 1) % PRESETS.length;
@@ -154,10 +201,30 @@ function initStudio(): void {
     tilePulseEl.classList.toggle('is-on', pulseEnabled);
   }
 
+  async function flipCamera(): Promise<void> {
+    const nextMode: CameraFacingMode =
+      facingMode === 'user' ? 'environment' : 'user';
+    facingMode = nextMode;
+    tileFlipCamValEl.textContent = nextMode === 'user' ? 'Front' : 'Rear';
+    applyMirroring(nextMode);
+    if (isCameraRunning) {
+      try {
+        await tracker.switchCamera(nextMode);
+        showStageError(null);
+      } catch (err) {
+        showStageError(formatErrorMessage(err));
+      }
+    }
+  }
+
+  tileStageModeEl.addEventListener('click', toggleStageMode);
   tilePresetEl.addEventListener('click', cyclePreset);
   tileScaleEl.addEventListener('click', cycleScale);
   tilePitchModeEl.addEventListener('click', togglePitchMode);
   tilePulseEl.addEventListener('click', togglePulse);
+  tileFlipCamEl.addEventListener('click', () => {
+    void flipCamera();
+  });
 
   const overlay = new CanvasOverlay({
     canvas: canvasEl,
@@ -170,11 +237,27 @@ function initStudio(): void {
     videoElement: videoEl,
     mirrored: facingMode === 'user',
     tiles: [
+      { id: 'tile-stage-mode', element: tileStageModeEl, onActivate: toggleStageMode },
       { id: 'tile-preset', element: tilePresetEl, onActivate: cyclePreset },
       { id: 'tile-scale', element: tileScaleEl, onActivate: cycleScale },
       { id: 'tile-pitch-mode', element: tilePitchModeEl, onActivate: togglePitchMode },
-      { id: 'tile-pulse', element: tilePulseEl, onActivate: togglePulse }
+      { id: 'tile-pulse', element: tilePulseEl, onActivate: togglePulse },
+      { id: 'tile-flip-cam', element: tileFlipCamEl, onActivate: () => void flipCamera() }
     ]
+  });
+
+  const vrStage = new VrInstrumentStage({
+    stageElement: stageViewportEl,
+    videoElement: videoEl,
+    zoneElements: vrZoneElements,
+    mirrored: facingMode === 'user',
+    onManualTap: async (zoneId) => {
+      await tryUnlockAudio();
+      const status = synth.triggerVrZoneHits([
+        { zoneId, pitchNorm: 0.5, paceNorm: 0.45, toneNorm: 0.65 }
+      ]);
+      updateHud(status, 0.5, 0.45, 0.65, 'VR Pad Tap');
+    }
   });
 
   function setStatus(
@@ -215,6 +298,17 @@ function initStudio(): void {
     fullscreenLabelEl.textContent = isFs ? 'Exit Full' : 'Fullscreen';
   }
 
+  async function tryRequestFullscreen(): Promise<void> {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Browsers may block unprompted fullscreen until first gesture; viewport is still 100dvh
+    }
+    syncFullscreenButton();
+  }
+
   fullscreenBtnEl.addEventListener('click', async () => {
     try {
       if (!document.fullscreenElement) {
@@ -223,7 +317,7 @@ function initStudio(): void {
         await document.exitFullscreen();
       }
     } catch {
-      // Ignore if fullscreen API is restricted in embedded webviews
+      // Ignore if fullscreen API is restricted
     }
     syncFullscreenButton();
   });
@@ -234,6 +328,7 @@ function initStudio(): void {
     videoEl.classList.toggle('is-mirrored', mirrored);
     overlay.setMirrored(mirrored);
     gestureHud.setMirrored(mirrored);
+    vrStage.setMirrored(mirrored);
   }
 
   function updateHud(
@@ -265,23 +360,46 @@ function initStudio(): void {
 
   function syncUiFromFrame(frame: GestureFrame): void {
     latestFrame = frame;
+    refreshAudioUnlockBanner();
 
-    const hudResult = gestureHud.update(frame, performance.now());
+    const nowMs = performance.now();
+    const hudResult = gestureHud.update(frame, nowMs);
 
-    // Mute accidental note triggers while pointing/selecting an on-screen setting tile.
-    const audioFrame: GestureFrame = hudResult.isHoveringControls
-      ? {
-          ...frame,
-          triggerActive: false,
-          secondaryHands: frame.secondaryHands?.map((h) => ({
-            ...h,
-            triggerActive: false
-          }))
-        }
-      : frame;
+    let vrHoveredCount = 0;
+    let vrStrikeCount = 0;
 
     if (!latestTouchState.active) {
-      synth.updateFromGesture(audioFrame);
+      if (stageMode === 'vr-stage' && !hudResult.isHoveringControls) {
+        const vrResult = vrStage.update(frame, nowMs);
+        vrHoveredCount = vrResult.hoveredZones.length;
+        vrStrikeCount = vrResult.strikes.length;
+
+        const allHands = [frame, ...(frame.secondaryHands ?? [])].filter((h) => h.isPresent);
+        const maxPace = allHands.length
+          ? Math.max(...allHands.map((h) => clamp01(h.paceNorm)))
+          : frame.paceNorm;
+        const avgTone = allHands.length
+          ? allHands.reduce((acc, h) => acc + clamp01(h.toneNorm), 0) / allHands.length
+          : frame.toneNorm;
+
+        synth.triggerVrZoneHits(vrResult.strikes, {
+          paceNorm: maxPace,
+          toneNorm: avgTone
+        });
+      } else {
+        vrStage.update(null, nowMs);
+        const audioFrame: GestureFrame = hudResult.isHoveringControls
+          ? {
+              ...frame,
+              triggerActive: false,
+              secondaryHands: frame.secondaryHands?.map((h) => ({
+                ...h,
+                triggerActive: false
+              }))
+            }
+          : frame;
+        synth.updateFromGesture(audioFrame);
+      }
     }
 
     const audioStatus = synth.getStatus();
@@ -295,7 +413,7 @@ function initStudio(): void {
       const totalHands = 1 + extraHands.length;
       const anyTrigger =
         !hudResult.isHoveringControls &&
-        (frame.triggerActive || extraHands.some((h) => h.triggerActive));
+        (vrStrikeCount > 0 || frame.triggerActive || extraHands.some((h) => h.triggerActive));
 
       handednessPillEl.hidden = false;
       handednessLabelEl.textContent =
@@ -307,22 +425,30 @@ function initStudio(): void {
         anyTrigger ? 'live' : 'ready',
         hudResult.isHoveringControls
           ? 'Selecting Setting'
-          : anyTrigger
-            ? 'Playing Gesture'
-            : totalHands > 1
-              ? '2 Hands Tracked'
-              : 'Hand Tracked'
+          : vrStrikeCount > 0
+            ? 'VR Strike'
+            : anyTrigger
+              ? 'Playing Gesture'
+              : totalHands > 1
+                ? '2 Hands Tracked'
+                : 'Hand Tracked'
       );
 
       const fingerText = hudResult.isHoveringControls
         ? 'Air-Touch HUD'
-        : frame.triggerActive
-          ? extraHands.some((h) => h.triggerActive)
-            ? `${FINGER_NAMES[frame.activeFingerIndex]} + 2nd`
-            : FINGER_NAMES[frame.activeFingerIndex]
-          : totalHands > 1
-            ? 'Open Hands'
-            : 'Open Hand';
+        : stageMode === 'vr-stage'
+          ? vrStrikeCount > 0
+            ? 'VR Strike!'
+            : vrHoveredCount > 0
+              ? 'Over Instrument'
+              : 'Strike a Pad'
+          : frame.triggerActive
+            ? extraHands.some((h) => h.triggerActive)
+              ? `${FINGER_NAMES[frame.activeFingerIndex]} + 2nd`
+              : FINGER_NAMES[frame.activeFingerIndex]
+            : totalHands > 1
+              ? 'Open Hands'
+              : 'Open Hand';
 
       updateHud(
         audioStatus,
@@ -335,7 +461,13 @@ function initStudio(): void {
       handednessPillEl.hidden = true;
       if (!latestTouchState.active) {
         setStatus('ready', isCameraRunning ? 'Scanning Hands' : 'Standby');
-        updateHud(audioStatus, 0, 0, 0.35, 'Show Hands');
+        updateHud(
+          audioStatus,
+          0,
+          0,
+          0.35,
+          stageMode === 'vr-stage' ? 'Show Hands' : 'Pinch Ready'
+        );
       }
     }
   }
@@ -345,8 +477,7 @@ function initStudio(): void {
     onFrame: syncUiFromFrame,
     onError: (err) => {
       showStageError(formatErrorMessage(err));
-      setPadDrawerOpen(true);
-      setStatus('error', 'Camera Error');
+      setStatus('error', 'Camera Unavailable');
     }
   });
 
@@ -354,7 +485,7 @@ function initStudio(): void {
     container: touchPadEl,
     canvas: touchPadCanvasEl,
     onFirstInteract: async () => {
-      await synth.unlockAudio();
+      await tryUnlockAudio();
     },
     onChange: (state) => {
       latestTouchState = state;
@@ -391,8 +522,10 @@ function initStudio(): void {
     toggleLabelEl.textContent = 'Starting...';
     showStageError(null);
 
+    await tryUnlockAudio();
+    void tryRequestFullscreen();
+
     try {
-      await synth.unlockAudio();
       applyMirroring(facingMode);
       await tracker.start(facingMode);
 
@@ -409,9 +542,8 @@ function initStudio(): void {
       toggleBtnEl.setAttribute('aria-pressed', 'false');
       toggleLabelEl.textContent = 'Start';
       showStageError(
-        `${formatErrorMessage(err)} Audio is ready — use the Touch Pad.`
+        `${formatErrorMessage(err)} Tap any VR instrument pad on screen to play.`
       );
-      setPadDrawerOpen(true);
       setStatus('error', 'Camera Unavailable');
     } finally {
       toggleBtnEl.disabled = false;
@@ -423,6 +555,7 @@ function initStudio(): void {
     tracker.stop();
     synth.releaseAll();
     gestureHud.reset();
+    vrStage.reset();
     overlay.clear();
 
     isCameraRunning = false;
@@ -438,7 +571,7 @@ function initStudio(): void {
       status.isAudioReady ? 'ready' : 'idle',
       status.isAudioReady ? 'Audio Ready' : 'Standby'
     );
-    updateHud(status, 0, 0, 0.35, 'Pinch Ready');
+    updateHud(status, 0, 0, 0.35, 'VR Strike Ready');
   }
 
   toggleBtnEl.addEventListener('click', () => {
@@ -449,25 +582,10 @@ function initStudio(): void {
     }
   });
 
-  flipBtnEl.addEventListener('click', async () => {
-    const nextMode: CameraFacingMode =
-      facingMode === 'user' ? 'environment' : 'user';
-    facingMode = nextMode;
-    applyMirroring(nextMode);
-    if (isCameraRunning) {
-      flipBtnEl.disabled = true;
-      try {
-        await tracker.switchCamera(nextMode);
-        showStageError(null);
-      } catch (err) {
-        showStageError(formatErrorMessage(err));
-      } finally {
-        flipBtnEl.disabled = false;
-      }
-    }
-  });
+  updateHud(synth.getStatus(), 0, 0, 0.35, 'VR Strike Ready');
 
-  updateHud(synth.getStatus(), 0, 0, 0.35, 'Pinch Ready');
+  // Auto-initialize full-screen VR stage, audio, and 2-hand camera tracking immediately on launch
+  void startStudio();
 
   let hudRafId: number | null = null;
   const syncLoop = () => {
@@ -492,6 +610,8 @@ function initStudio(): void {
       cancelAnimationFrame(hudRafId);
       hudRafId = null;
     }
+    window.removeEventListener('pointerdown', handleGlobalGestureUnlock);
+    window.removeEventListener('keydown', handleGlobalGestureUnlock);
     tracker.dispose();
     touchPad.destroy();
     overlay.destroy();

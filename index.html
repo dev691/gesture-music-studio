@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#0a0c12" />
     <meta
       name="description"
-      content="Full-screen cross-platform hand-gesture musical instrument with real-time pitch, pace, and tone control."
+      content="Zero-click full-screen VR hand-gesture musical studio with drums, jazz instruments, and real-time pitch, pace, and tone control."
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta
@@ -24,7 +24,7 @@
   </head>
   <body>
     <div class="studio-shell">
-      <main class="stage-viewport" id="stage-viewport" aria-label="Full-Screen Gesture Performance Stage">
+      <main class="stage-viewport" id="stage-viewport" aria-label="Full-Screen VR Gesture Performance Stage">
         <video
           id="camera-video"
           class="camera-video is-mirrored"
@@ -46,13 +46,11 @@
                 src="./icon.svg"
                 alt=""
                 class="brand-icon"
-                width="30"
-                height="30"
+                width="28"
+                height="28"
                 aria-hidden="true"
               />
-              <div class="brand-text">
-                <h1 class="brand-title">Gesture Music</h1>
-              </div>
+              <h1 class="brand-title">Gesture Music</h1>
               <span
                 id="status-pill"
                 class="status-pill"
@@ -61,7 +59,10 @@
                 aria-live="polite"
               >
                 <span class="status-dot" aria-hidden="true"></span>
-                <span id="status-text">Standby</span>
+                <span id="status-text">Launching...</span>
+              </span>
+              <span id="audio-unlock-pill" class="audio-unlock-pill" hidden>
+                Tap anywhere once to unmute browser audio
               </span>
             </div>
 
@@ -75,16 +76,6 @@
                 title="Toggle Touch / Mouse Play Pad"
               >
                 <span>Pad</span>
-              </button>
-
-              <button
-                id="flip-camera-btn"
-                type="button"
-                class="btn btn-secondary"
-                aria-label="Flip camera between front and rear"
-                title="Switch Camera (Front / Rear)"
-              >
-                <span>Flip</span>
               </button>
 
               <button
@@ -108,20 +99,30 @@
             </div>
           </header>
 
-          <!-- On-Screen Gesture-Controllable Settings Bar -->
+          <!-- Gesture-Only On-Screen Setting Tiles (Point & Hold 0.6s or Air-Pinch) -->
           <nav
             id="air-controls"
             class="air-controls"
-            aria-label="On-Screen Gesture Settings (Point or Pinch to change)"
+            aria-label="Gesture-Controlled Settings (Point or Pinch in mid-air)"
           >
+            <button
+              id="tile-stage-mode"
+              type="button"
+              class="air-tile is-on"
+              aria-label="Toggle VR Stage or Free Air Synth"
+            >
+              <span class="air-tile-kicker">Stage</span>
+              <span id="tile-stage-mode-value" class="air-tile-value">VR Stage</span>
+            </button>
+
             <button
               id="tile-preset"
               type="button"
               class="air-tile"
-              aria-label="Cycle Instrument Preset"
+              aria-label="Cycle Free Synth Instrument"
             >
-              <span class="air-tile-kicker">Instrument</span>
-              <span id="tile-preset-value" class="air-tile-value">Warm Pad</span>
+              <span class="air-tile-kicker">Synth</span>
+              <span id="tile-preset-value" class="air-tile-value">Drum Kit</span>
             </button>
 
             <button
@@ -131,7 +132,7 @@
               aria-label="Cycle Musical Scale"
             >
               <span class="air-tile-kicker">Scale</span>
-              <span id="tile-scale-value" class="air-tile-value">Minor Pent.</span>
+              <span id="tile-scale-value" class="air-tile-value">Jazz Dorian</span>
             </button>
 
             <button
@@ -140,30 +141,93 @@
               class="air-tile"
               aria-label="Toggle Pitch Mode"
             >
-              <span class="air-tile-kicker">Pitch Mode</span>
+              <span class="air-tile-kicker">Pitch</span>
               <span id="tile-pitch-mode-value" class="air-tile-value">Quantized</span>
             </button>
 
             <button
               id="tile-pulse"
               type="button"
-              class="air-tile is-on"
-              aria-label="Toggle Pace Pulse Arpeggio"
+              class="air-tile"
+              aria-label="Toggle Pace Pulse"
             >
               <span class="air-tile-kicker">Pace Pulse</span>
-              <span id="tile-pulse-value" class="air-tile-value">Pulse On</span>
+              <span id="tile-pulse-value" class="air-tile-value">Pulse Off</span>
+            </button>
+
+            <button
+              id="tile-flip-cam"
+              type="button"
+              class="air-tile"
+              aria-label="Flip Front or Rear Camera"
+            >
+              <span class="air-tile-kicker">Camera</span>
+              <span id="tile-flip-cam-value" class="air-tile-value">Front</span>
             </button>
           </nav>
         </div>
 
-        <!-- Standby Card -->
+        <!-- Visible On-Screen VR Instruments (Strike in mid-air to play!) -->
+        <section
+          id="vr-stage"
+          class="vr-stage"
+          aria-label="Virtual Reality Instrument Hit Zones"
+        >
+          <div class="vr-column vr-column-left" aria-label="VR Drum Kit">
+            <button type="button" class="vr-pad vr-pad-hihat" data-vr-zone="hihat">
+              <span class="vr-pad-tag">DRUMS</span>
+              <strong class="vr-pad-title">Hi-Hat</strong>
+              <span class="vr-pad-sub">Crisp Metallic</span>
+            </button>
+            <button type="button" class="vr-pad vr-pad-snare" data-vr-zone="snare">
+              <span class="vr-pad-tag">DRUMS</span>
+              <strong class="vr-pad-title">Snare</strong>
+              <span class="vr-pad-sub">Snap &amp; Crack</span>
+            </button>
+            <button type="button" class="vr-pad vr-pad-tom" data-vr-zone="tom">
+              <span class="vr-pad-tag">DRUMS</span>
+              <strong class="vr-pad-title">Tom</strong>
+              <span class="vr-pad-sub">Tuned Perc</span>
+            </button>
+            <button type="button" class="vr-pad vr-pad-kick" data-vr-zone="kick">
+              <span class="vr-pad-tag">DRUMS</span>
+              <strong class="vr-pad-title">Kick</strong>
+              <span class="vr-pad-sub">Deep Bass</span>
+            </button>
+          </div>
+
+          <div class="vr-column vr-column-right" aria-label="VR Jazz and Synth Instruments">
+            <button type="button" class="vr-pad vr-pad-jazz" data-vr-zone="jazz-piano">
+              <span class="vr-pad-tag">JAZZ</span>
+              <strong class="vr-pad-title">Jazz Piano</strong>
+              <span class="vr-pad-sub">7th Chords</span>
+            </button>
+            <button type="button" class="vr-pad vr-pad-bass" data-vr-zone="jazz-bass">
+              <span class="vr-pad-tag">JAZZ</span>
+              <strong class="vr-pad-title">Jazz Bass</strong>
+              <span class="vr-pad-sub">Walking Groove</span>
+            </button>
+            <button type="button" class="vr-pad vr-pad-harp" data-vr-zone="harp-pluck">
+              <span class="vr-pad-tag">STRINGS</span>
+              <strong class="vr-pad-title">Harp Pluck</strong>
+              <span class="vr-pad-sub">Bright Melody</span>
+            </button>
+            <button type="button" class="vr-pad vr-pad-pad" data-vr-zone="warm-pad">
+              <span class="vr-pad-tag">SYNTH</span>
+              <strong class="vr-pad-title">Warm Pad</strong>
+              <span class="vr-pad-sub">Lush Harmony</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Standby Card (Auto-hides immediately when camera starts) -->
         <div id="stage-placeholder" class="stage-placeholder">
           <div class="placeholder-card">
-            <p class="placeholder-title">Full-Screen Gesture Studio</p>
+            <p class="placeholder-title">Initializing Camera &amp; VR Stage...</p>
             <p class="placeholder-desc">
-              Press <strong>Start</strong> to track both hands. Point at any top
-              tile to change Instrument, Scale, or Mode in mid-air, and pinch to
-              play.
+              Raise your hands to strike the <strong>Drums</strong> (left) or
+              <strong>Jazz &amp; Synth</strong> pads (right). Point at top tiles
+              to change settings hands-free.
             </p>
           </div>
         </div>
@@ -221,7 +285,7 @@
               <span id="note-label" class="note-label">--</span>
               <span id="note-freq" class="note-freq">0 Hz</span>
               <span class="note-divider" aria-hidden="true">•</span>
-              <span id="finger-label" class="finger-label">Pinch Ready</span>
+              <span id="finger-label" class="finger-label">VR Strike Ready</span>
             </div>
 
             <div id="handedness-pill" class="handedness-pill" hidden>
@@ -262,7 +326,7 @@
           </div>
 
           <p class="gesture-micro-guide">
-            Point at top tiles to change settings • Pinch to play • Height = Pitch • Speed = Pace • Openness = Tone
+            Strike Drums (left) or Jazz/Synth (right) in mid-air • Point at top tiles to change settings • Palm openness = Tone • Speed = Pace
           </p>
         </footer>
       </main>

@@ -6,12 +6,17 @@ import type {
   PitchMode,
   ScaleName,
   SynthConfig,
+  VrInstrumentZoneId,
 } from '../shared/contracts';
 import {
   clamp01,
+  getJazzChordNotes,
   mapPaceToBpm,
   mapPitchToFrequency,
   mapToneToCutoffHz,
+  midiToHz,
+  midiToNoteName,
+  quantizeNormToMidi,
   selectDrumPiece,
   type DrumPiece,
 } from './scales';
@@ -143,6 +148,18 @@ export class SynthEngine {
   }
 
   /**
+   * Returns true when Web Audio's AudioContext is actively running (not suspended).
+   */
+  public isContextRunning(): boolean {
+    if (this.disposed) return false;
+    try {
+      return Tone.getContext().state === 'running';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Processes a GestureFrame at frame rate, smoothly ramping DSP parameters
    * and triggering, gliding, pulsing, or releasing notes.
    */
@@ -271,6 +288,132 @@ export class SynthEngine {
     };
 
     return this.updateFromGesture(syntheticFrame);
+  }
+
+  /**
+   * Triggers one or more on-screen VR instrument strikes (drums, jazz piano/bass, harp, pad)
+   * simultaneously while modulating global Pitch, Pace (BPM), and Tone (Filter Hz).
+   */
+  public triggerVrZoneHits(
+    hits: Array<{
+      zoneId: VrInstrumentZoneId;
+      pitchNorm: number;
+      paceNorm: number;
+      toneNorm: number;
+    }>,
+    expression?: { paceNorm: number; toneNorm: number },
+  ): AudioStatus {
+    const paceNorm = clamp01(expression?.paceNorm ?? hits[0]?.paceNorm ?? 0.35);
+    const toneNorm = clamp01(expression?.toneNorm ?? hits[0]?.toneNorm ?? 0.55);
+    const bpm = mapPaceToBpm(paceNorm);
+    const cutoffHz = mapToneToCutoffHz(toneNorm);
+
+    this.currentBpm = bpm;
+    this.currentCutoffHz = cutoffHz;
+
+    if (this.isAudioReady && !this.disposed && this.masterFilter && this.reverb) {
+      const reverbWet = REVERB_WET_MIN + toneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
+      this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
+      this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
+      Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
+    }
+
+    if (hits.length === 0) {
+      return this.getStatus();
+    }
+
+    const labels: string[] = [];
+    let latestFreqHz = this.currentFrequencyHz;
+    const now = Tone.now();
+    const canPlay =
+      this.isAudioReady && !this.disposed && this.isContextRunning() && this.voices && this.drumKit;
+
+    for (const hit of hits) {
+      const pNorm = clamp01(hit.pitchNorm);
+      switch (hit.zoneId) {
+        case 'kick': {
+          const hz = 48 + pNorm * 28;
+          labels.push('KICK');
+          latestFreqHz = hz;
+          if (canPlay) this.triggerDrumHit('kick', hz, now, 0.92);
+          break;
+        }
+        case 'snare': {
+          const hz = 195 + pNorm * 45;
+          labels.push('SNARE');
+          latestFreqHz = hz;
+          if (canPlay) this.triggerDrumHit('snare', hz, now, 0.88);
+          break;
+        }
+        case 'tom': {
+          const hz = 95 + pNorm * 75;
+          labels.push('TOM');
+          latestFreqHz = hz;
+          if (canPlay) this.triggerDrumHit('tom', hz, now, 0.88);
+          break;
+        }
+        case 'hihat': {
+          const hz = 340 + pNorm * 240;
+          labels.push('HI-HAT');
+          latestFreqHz = hz;
+          if (canPlay) this.triggerDrumHit('hihat', hz, now, 0.82);
+          break;
+        }
+        case 'jazz-piano': {
+          const chord = getJazzChordNotes(pNorm, this.config.scale, 52);
+          labels.push(chord.label);
+          latestFreqHz = chord.rootFrequencyHz;
+          if (canPlay && this.voices) {
+            const poly = this.voices['electric-piano'].poly;
+            if (!(poly instanceof Tone.MonoSynth)) {
+              poly.triggerAttackRelease(chord.notes, '4n', now, 0.76);
+            }
+          }
+          break;
+        }
+        case 'jazz-bass': {
+          const bassMidi = quantizeNormToMidi(pNorm, this.config.scale, 0, 36, 1);
+          const bassNote = midiToNoteName(bassMidi);
+          labels.push(`Bass ${bassNote}`);
+          latestFreqHz = midiToHz(bassMidi);
+          if (canPlay && this.voices) {
+            this.voices['bass-lead'].poly.triggerAttackRelease(bassNote, '4n', now, 0.85);
+          }
+          break;
+        }
+        case 'harp-pluck': {
+          const { frequencyHz, noteLabel } = mapPitchToFrequency(
+            pNorm,
+            this.config.scale,
+            'quantized',
+            1,
+          );
+          labels.push(`Harp ${noteLabel}`);
+          latestFreqHz = frequencyHz;
+          if (canPlay && this.voices) {
+            this.voices['plucked-harp'].poly.triggerAttackRelease(noteLabel, '4n', now, 0.85);
+          }
+          break;
+        }
+        case 'warm-pad': {
+          const chord = getJazzChordNotes(pNorm, this.config.scale, 48);
+          labels.push(`Pad ${chord.notes[0]}`);
+          latestFreqHz = chord.rootFrequencyHz;
+          if (canPlay && this.voices) {
+            const poly = this.voices['warm-pad'].poly;
+            if (!(poly instanceof Tone.MonoSynth)) {
+              poly.triggerAttackRelease(chord.notes, '2n', now, 0.7);
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    this.currentFrequencyHz = latestFreqHz;
+    this.currentNoteLabel = labels.join(' + ');
+    this.isPlaying = true;
+    return this.getStatus();
   }
 
   /**

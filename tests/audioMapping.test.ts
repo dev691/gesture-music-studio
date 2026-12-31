@@ -4,6 +4,7 @@ import {
   SCALE_INTERVALS,
   buildScaleMidiNotes,
   clamp01,
+  getJazzChordNotes,
   mapPaceToBpm,
   mapPitchToFrequency,
   mapToneToCutoffHz,
@@ -174,6 +175,15 @@ describe('scales & audio mapping helpers', () => {
       expect(selectDrumPiece(0.1, 2).piece).toBe('snare');
       expect(selectDrumPiece(0.1, 3).piece).toBe('tom');
       expect(selectDrumPiece(0.1, 4).piece).toBe('hihat');
+    });
+  });
+
+  describe('getJazzChordNotes', () => {
+    it('returns a 3-note scale voicing and root frequency', () => {
+      const chord = getJazzChordNotes(0.3, 'dorian', 48);
+      expect(chord.notes.length).toBe(3);
+      expect(chord.rootFrequencyHz).toBeGreaterThan(100);
+      expect(chord.label).toContain('Jazz');
     });
   });
 });

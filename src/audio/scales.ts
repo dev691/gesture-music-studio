@@ -221,3 +221,39 @@ export function selectDrumPiece(
     pitchHz: 340 + ((norm - 0.78) / 0.22) * 260,
   };
 }
+
+/**
+ * Builds a 3-note Jazz voicing (root, 3rd/4th degree, 7th degree) within the
+ * active scale so striking the VR Jazz Piano pad sounds rich and harmonic.
+ */
+export function getJazzChordNotes(
+  pitchNorm: number,
+  scale: ScaleName,
+  baseMidi: number = 48,
+): { notes: string[]; rootFrequencyHz: number; label: string } {
+  const scaleNotes = buildScaleMidiNotes(scale, baseMidi, 3);
+  if (scaleNotes.length === 0) {
+    return { notes: ['C4', 'E4', 'B4'], rootFrequencyHz: midiToHz(60), label: 'Cmaj7' };
+  }
+
+  const norm = clamp01(pitchNorm);
+  const maxRootIdx = Math.max(0, scaleNotes.length - 5);
+  const rootIdx = Math.round(norm * maxRootIdx);
+  const thirdIdx = Math.min(scaleNotes.length - 1, rootIdx + 2);
+  const seventhIdx = Math.min(scaleNotes.length - 1, rootIdx + 4);
+
+  const rootMidi = scaleNotes[rootIdx];
+  const notes = Array.from(
+    new Set([
+      midiToNoteName(rootMidi),
+      midiToNoteName(scaleNotes[thirdIdx]),
+      midiToNoteName(scaleNotes[seventhIdx]),
+    ]),
+  );
+
+  return {
+    notes,
+    rootFrequencyHz: midiToHz(rootMidi),
+    label: `${midiToNoteName(rootMidi)} Jazz`,
+  };
+}

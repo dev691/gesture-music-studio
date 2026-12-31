@@ -52,6 +52,18 @@ export type ScaleName =
 
 export type PitchMode = 'quantized' | 'glide';
 
+export type StageMode = 'vr-stage' | 'air-synth';
+
+export type VrInstrumentZoneId =
+  | 'hihat'
+  | 'snare'
+  | 'tom'
+  | 'kick'
+  | 'jazz-piano'
+  | 'jazz-bass'
+  | 'harp-pluck'
+  | 'warm-pad';
+
 export type CameraFacingMode = 'user' | 'environment';
 
 export interface AudioStatus {

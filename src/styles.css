@@ -1,7 +1,7 @@
 :root {
   --bg-obsidian: #07090f;
   --glass-bg: rgba(11, 15, 25, 0.72);
-  --glass-bg-strong: rgba(13, 18, 30, 0.86);
+  --glass-bg-strong: rgba(13, 18, 30, 0.88);
   --border-subtle: rgba(148, 163, 184, 0.2);
   --border-strong: rgba(148, 163, 184, 0.36);
 
@@ -100,19 +100,19 @@ button {
 
 .gesture-canvas {
   pointer-events: none;
-  z-index: 2;
+  z-index: 3;
 }
 
 /* Top Floating Stack: Header + Air-Touch Setting Tiles */
 .hud-top-stack {
   position: absolute;
-  top: max(10px, env(safe-area-inset-top));
+  top: max(8px, env(safe-area-inset-top));
   left: max(10px, env(safe-area-inset-left));
   right: max(10px, env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  z-index: 4;
+  gap: 7px;
+  z-index: 5;
   pointer-events: none;
 }
 
@@ -125,9 +125,9 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 12px;
+  padding: 7px 12px;
   background: var(--glass-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -138,18 +138,19 @@ button {
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .brand-icon {
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: 7px;
 }
 
 .brand-title {
   margin: 0;
-  font-size: clamp(0.92rem, 2vw, 1.08rem);
+  font-size: clamp(0.9rem, 1.8vw, 1.04rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -161,9 +162,9 @@ button {
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  background: rgba(15, 23, 42, 0.75);
+  background: rgba(15, 23, 42, 0.78);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
 }
@@ -208,10 +209,20 @@ button {
   background: var(--accent-rose);
 }
 
+.audio-unlock-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fef3c7;
+}
+
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
@@ -219,11 +230,11 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 13px;
+  min-height: 34px;
+  padding: 0 12px;
   border-radius: 10px;
   border: 1px solid transparent;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
   user-select: none;
@@ -244,23 +255,17 @@ button {
 .btn-primary {
   background: linear-gradient(135deg, #06b6d4, #6366f1);
   color: #ffffff;
-  box-shadow: 0 4px 16px rgba(6, 182, 212, 0.28);
+  box-shadow: 0 4px 14px rgba(6, 182, 212, 0.28);
 }
 
 .btn-primary.is-active {
   background: linear-gradient(135deg, #e11d48, #be123c);
-  box-shadow: 0 4px 16px rgba(225, 29, 72, 0.28);
 }
 
 .btn-secondary {
   background: rgba(23, 30, 46, 0.8);
   border-color: var(--border-subtle);
   color: var(--text-primary);
-}
-
-.btn-secondary:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: rgba(30, 41, 59, 0.9);
 }
 
 .btn-secondary.is-active {
@@ -271,13 +276,13 @@ button {
 /* On-Screen Gesture-Controllable Setting Tiles */
 .air-controls {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
 }
 
-@media (min-width: 720px) {
+@media (min-width: 780px) {
   .air-controls {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 
@@ -288,9 +293,9 @@ button {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 2px;
-  min-height: 54px;
-  padding: 8px 12px;
+  gap: 1px;
+  min-height: 48px;
+  padding: 6px 10px;
   border-radius: var(--radius-md);
   background: var(--glass-bg);
   backdrop-filter: blur(12px);
@@ -315,13 +320,13 @@ button {
 .air-tile:hover,
 .air-tile.is-air-hover {
   border-color: var(--accent-cyan);
-  background: rgba(20, 32, 52, 0.86);
+  background: rgba(20, 32, 52, 0.88);
 }
 
 .air-tile.is-air-triggered {
   border-color: var(--accent-emerald);
-  background: rgba(16, 185, 129, 0.28);
-  transform: scale(0.98);
+  background: rgba(16, 185, 129, 0.3);
+  transform: scale(0.97);
 }
 
 .air-tile.is-on {
@@ -329,7 +334,7 @@ button {
 }
 
 .air-tile-kicker {
-  font-size: 0.66rem;
+  font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -337,13 +342,161 @@ button {
 }
 
 .air-tile-value {
-  font-size: 0.88rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+/* Visible On-Screen AR/VR Instrument Hit Zones */
+.vr-stage {
+  position: absolute;
+  inset: 126px max(12px, env(safe-area-inset-right)) 118px
+    max(12px, env(safe-area-inset-left));
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 12px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.vr-stage[hidden] {
+  display: none;
+}
+
+@media (max-width: 779px) {
+  .vr-stage {
+    inset: 164px max(8px, env(safe-area-inset-right)) 114px
+      max(8px, env(safe-area-inset-left));
+  }
+}
+
+.vr-column {
+  display: grid;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  width: clamp(118px, 21vw, 215px);
+  pointer-events: auto;
+}
+
+.vr-pad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: rgba(12, 17, 29, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.1s ease, border-color 0.12s ease,
+    background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.vr-column-right .vr-pad {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.vr-pad-tag {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.vr-pad-title {
+  font-size: clamp(0.86rem, 1.8vw, 1.05rem);
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.vr-pad-sub {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
+/* Pad Accent Colors */
+.vr-pad-hihat {
+  border-color: rgba(250, 204, 21, 0.45);
+}
+.vr-pad-hihat .vr-pad-tag {
+  color: #fde047;
+}
+
+.vr-pad-snare {
+  border-color: rgba(249, 115, 22, 0.48);
+}
+.vr-pad-snare .vr-pad-tag {
+  color: #fdba74;
+}
+
+.vr-pad-tom {
+  border-color: rgba(244, 63, 94, 0.48);
+}
+.vr-pad-tom .vr-pad-tag {
+  color: #fda4af;
+}
+
+.vr-pad-kick {
+  border-color: rgba(236, 72, 153, 0.5);
+}
+.vr-pad-kick .vr-pad-tag {
+  color: #f9a8d4;
+}
+
+.vr-pad-jazz {
+  border-color: rgba(34, 211, 238, 0.5);
+}
+.vr-pad-jazz .vr-pad-tag {
+  color: #67e8f9;
+}
+
+.vr-pad-bass {
+  border-color: rgba(16, 185, 129, 0.5);
+}
+.vr-pad-bass .vr-pad-tag {
+  color: #6ee7b7;
+}
+
+.vr-pad-harp {
+  border-color: rgba(168, 85, 247, 0.5);
+}
+.vr-pad-harp .vr-pad-tag {
+  color: #d8b4fe;
+}
+
+.vr-pad-pad {
+  border-color: rgba(99, 102, 241, 0.5);
+}
+.vr-pad-pad .vr-pad-tag {
+  color: #a5b4fc;
+}
+
+.vr-pad.is-vr-hover {
+  transform: scale(1.03);
+  background: rgba(24, 34, 56, 0.78);
+  border-color: #ffffff;
+  box-shadow: 0 0 22px rgba(34, 211, 238, 0.32);
+}
+
+.vr-pad.is-vr-struck,
+.vr-pad:active {
+  transform: scale(0.95);
+  background: rgba(16, 185, 129, 0.42);
+  border-color: #34d399;
+  box-shadow: 0 0 32px rgba(16, 185, 129, 0.65);
 }
 
 /* Standby & Error */
@@ -364,8 +517,8 @@ button {
 }
 
 .placeholder-card {
-  max-width: 400px;
-  padding: 18px 20px;
+  max-width: 380px;
+  padding: 16px 18px;
   border-radius: var(--radius-lg);
   background: var(--glass-bg-strong);
   backdrop-filter: blur(14px);
@@ -375,13 +528,13 @@ button {
 
 .placeholder-title {
   margin: 0 0 6px;
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 700;
 }
 
 .placeholder-desc {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   line-height: 1.45;
   color: var(--text-secondary);
 }
@@ -392,7 +545,7 @@ button {
   top: 50%;
   transform: translate(-50%, -50%);
   width: min(440px, calc(100% - 32px));
-  z-index: 6;
+  z-index: 7;
   padding: 12px 16px;
   border-radius: var(--radius-md);
   background: rgba(127, 29, 29, 0.92);
@@ -406,8 +559,9 @@ button {
 /* Collapsible Touch / Mouse Fallback Pad Drawer */
 .touch-pad-drawer {
   position: absolute;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: 130px;
+  left: 50%;
+  bottom: 128px;
+  transform: translateX(-50%);
   width: min(360px, calc(100% - 24px));
   padding: 12px;
   border-radius: var(--radius-lg);
@@ -416,7 +570,7 @@ button {
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border-strong);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
-  z-index: 5;
+  z-index: 6;
 }
 
 .drawer-header {
@@ -537,11 +691,11 @@ button {
   position: absolute;
   left: max(10px, env(safe-area-inset-left));
   right: max(10px, env(safe-area-inset-right));
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: max(8px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  z-index: 4;
+  gap: 6px;
+  z-index: 5;
   pointer-events: none;
 }
 
@@ -556,12 +710,12 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 999px;
   background: var(--glass-bg);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
@@ -598,7 +752,7 @@ button {
 
 .finger-label {
   font-family: var(--font-sans);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--text-secondary);
 }
 
@@ -608,7 +762,7 @@ button {
   background: var(--glass-bg);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
   color: var(--accent-violet);
 }
@@ -620,7 +774,7 @@ button {
 }
 
 .hud-meter-card {
-  padding: 8px 11px;
+  padding: 7px 10px;
   border-radius: var(--radius-md);
   background: var(--glass-bg);
   backdrop-filter: blur(12px);
@@ -628,7 +782,7 @@ button {
   border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .hud-meter-head {
@@ -639,7 +793,7 @@ button {
 }
 
 .hud-meter-title {
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -647,7 +801,7 @@ button {
 }
 
 .hud-meter-value {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 600;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -658,7 +812,7 @@ button {
 }
 
 .hud-bar-track {
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
@@ -686,12 +840,12 @@ button {
 .gesture-micro-guide {
   margin: 0;
   text-align: center;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--text-secondary);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .gesture-micro-guide {
     display: none;
   }
