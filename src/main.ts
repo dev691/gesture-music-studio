@@ -484,6 +484,7 @@ function initStudio(): void {
         guidedCoach.recordStrikes([tappedId], nowMs);
       }
       const status = synth.triggerPhysicalStrikes([trigger]);
+      physicalStage.syncDjLoopState(synth.getActiveDjLoop());
       updateHud(status, 0.5, 0.45, 0.65, trigger.label);
     },
     onHoldLatch: (trigger, elementId) => {
@@ -503,6 +504,7 @@ function initStudio(): void {
         (trigger.sampleId === 'loop-house' || trigger.sampleId === 'loop-trap')
       ) {
         synth.stopDjLoop();
+        physicalStage.syncDjLoopState(synth.getActiveDjLoop());
       }
       if (latchedPads.delete(elementId)) {
         physicalStage.syncLatchedElements(new Set(latchedPads.keys()));
@@ -692,6 +694,7 @@ function initStudio(): void {
           stageResult.strikes.map((s) => s.trigger),
           { paceNorm: maxPace, toneNorm: avgTone }
         );
+        physicalStage.syncDjLoopState(synth.getActiveDjLoop());
 
         if (strikeCount > 0) {
           if (vrPulseTimeoutId !== null) window.clearTimeout(vrPulseTimeoutId);

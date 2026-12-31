@@ -35,6 +35,8 @@ export interface PhysicalStageResult {
 
 const STRIKE_COOLDOWN_MS = 140;
 const DOWNWARD_STRIKE_PX = 12;
+const DOUBLE_TAP_STOP_WINDOW_MS = 850;
+const POST_STOP_SUPPRESS_MS = 850;
 
 /**
  * Generates the exact physical instrument elements (keys, strings, drumheads,
@@ -339,6 +341,10 @@ export class PhysicalInstrumentStage {
   private elements: PhysicalElementDef[] = [];
   private domNodes = new Map<string, HTMLElement>();
   private handStates = new Map<string, PhysicalHandState>();
+  private activeDjLoop: 'off' | 'house' | 'trap' = 'off';
+  private latchedIds = new Set<string>();
+  private lastStrikeWindowById = new Map<string, number>();
+  private suppressUntilById = new Map<string, number>();
 
   constructor(options: {
     stageElement: HTMLElement;
@@ -381,15 +387,48 @@ export class PhysicalInstrumentStage {
   }
 
   public syncDjLoopState(activeLoop: 'off' | 'house' | 'trap'): void {
+    this.activeDjLoop = activeLoop;
     this.domNodes.get('dj-loop-house')?.classList.toggle('is-loop-active', activeLoop === 'house');
     this.domNodes.get('dj-loop-trap')?.classList.toggle('is-loop-active', activeLoop === 'trap');
   }
 
   public syncLatchedElements(latchedIds: ReadonlySet<string>): void {
+    this.latchedIds = new Set(latchedIds);
     for (const [id, el] of this.domNodes.entries()) {
       const latched = latchedIds.has(id);
       el.classList.toggle('is-pad-latched', latched);
     }
+  }
+
+  private isElementLooping(id: string): boolean {
+    if (id === 'dj-loop-house' && this.activeDjLoop === 'house') return true;
+    if (id === 'dj-loop-trap' && this.activeDjLoop === 'trap') return true;
+    return this.latchedIds.has(id);
+  }
+
+  /**
+   * Handles single-tap recording vs double-tap deactivation on any active loop pad
+   * (shared across air-gesture strikes and pointerdown/touch taps).
+   */
+  private handleTapDeactivationGuard(
+    trigger: PhysicalTriggerSpec,
+    id: string,
+    nowMs: number
+  ): 'suppressed' | 'deactivated' | 'allow' {
+    if (nowMs < (this.suppressUntilById.get(id) ?? 0)) {
+      return 'suppressed';
+    }
+
+    const prevTapMs = this.lastStrikeWindowById.get(id) ?? -Infinity;
+    if (this.isElementLooping(id) && nowMs - prevTapMs <= DOUBLE_TAP_STOP_WINDOW_MS) {
+      this.lastStrikeWindowById.delete(id);
+      this.suppressUntilById.set(id, nowMs + POST_STOP_SUPPRESS_MS);
+      this.onDoubleTap?.(trigger, id);
+      return 'deactivated';
+    }
+
+    this.lastStrikeWindowById.set(id, nowMs);
+    return 'allow';
   }
 
   public applyGuidedState(guide: GuidedHudState): void {
@@ -504,14 +543,21 @@ export class PhysicalInstrumentStage {
             (enteredNew || downwardStrike)
           ) {
             prev.lastStrikeById[hoveredId] = nowMs;
-            if (!struckThisFrame.has(hoveredId)) {
+            const guard = this.handleTapDeactivationGuard(hitEl.def.trigger, hoveredId, nowMs);
+            if (guard === 'deactivated') {
+              latchedThisHover = true;
+            } else if (guard === 'allow' && !struckThisFrame.has(hoveredId)) {
               struckThisFrame.add(hoveredId);
               strikes.push({ id: hoveredId, trigger: hitEl.def.trigger });
               this.flashElement(hoveredId);
             }
           }
 
-          if (!latchedThisHover && nowMs - enteredAtMs >= 1000) {
+          if (
+            !latchedThisHover &&
+            nowMs >= (this.suppressUntilById.get(hoveredId) ?? 0) &&
+            nowMs - enteredAtMs >= 1000
+          ) {
             latchedThisHover = true;
             this.onHoldLatch?.(hitEl.def.trigger, hoveredId);
           }
@@ -599,12 +645,19 @@ export class PhysicalInstrumentStage {
     btn.append(sub, label);
     btn.addEventListener('pointerdown', (event) => {
       event.stopPropagation();
+      cancelHold();
+      const nowMs = performance.now();
+      const guard = this.handleTapDeactivationGuard(def.trigger, def.id, nowMs);
+      if (guard === 'deactivated' || guard === 'suppressed') {
+        return;
+      }
       this.flashElement(def.id);
       this.onManualTap?.(def.trigger);
-      cancelHold();
       holdTimer = window.setTimeout(() => {
         holdTimer = null;
-        this.onHoldLatch?.(def.trigger, def.id);
+        if (performance.now() >= (this.suppressUntilById.get(def.id) ?? 0)) {
+          this.onHoldLatch?.(def.trigger, def.id);
+        }
       }, 950);
     });
     btn.addEventListener('pointerup', cancelHold);
@@ -613,6 +666,9 @@ export class PhysicalInstrumentStage {
     btn.addEventListener('dblclick', (event) => {
       event.stopPropagation();
       cancelHold();
+      const nowMs = performance.now();
+      this.lastStrikeWindowById.delete(def.id);
+      this.suppressUntilById.set(def.id, nowMs + POST_STOP_SUPPRESS_MS);
       this.onDoubleTap?.(def.trigger, def.id);
     });
 
