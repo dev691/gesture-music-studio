@@ -141,7 +141,7 @@ function initStudio(): void {
   let volumePercent = 80;
 
   let facingMode: CameraFacingMode = 'user';
-  let isMirrored = false;
+  let isMirrored = true;
   let isStageFullscreen = false;
   let pendingNativeFullscreen = false;
   let isCameraRunning = false;
@@ -303,7 +303,8 @@ function initStudio(): void {
       facingMode === 'user' ? 'environment' : 'user';
     facingMode = nextMode;
     radialMenu.setItemValue('rad-facing', nextMode === 'user' ? 'Front' : 'Rear');
-    applyMirroring(isMirrored);
+    applyMirroring(nextMode === 'user');
+    radialMenu.setItemValue('rad-cam', isMirrored ? 'Mirror On' : 'Normal');
     if (isCameraRunning) {
       try {
         await tracker.switchCamera(nextMode);
@@ -403,7 +404,7 @@ function initStudio(): void {
       { id: 'rad-pitch', kicker: 'Pitch', value: 'Quantized', onActivate: togglePitchMode },
       { id: 'rad-vol-down', kicker: 'Sound', value: 'Vol − (80%)', onActivate: () => applyVolume(volumePercent - 10) },
       { id: 'rad-pulse', kicker: 'Pace Pulse', value: 'Pulse Off', onActivate: togglePulse },
-      { id: 'rad-cam', kicker: 'Mirror', value: 'Normal', onActivate: toggleMirror },
+      { id: 'rad-cam', kicker: 'Mirror', value: 'Mirror On', onActivate: toggleMirror },
       { id: 'rad-facing', kicker: 'Camera', value: 'Front', onActivate: () => void flipCamera() }
     ]
   });
@@ -496,7 +497,14 @@ function initStudio(): void {
   }
 
   async function tryRequestFullscreen(): Promise<void> {
-    await toggleFullscreen(true);
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Auto-fullscreen requires user activation on initial load; header stays visible
+    }
+    syncFullscreenButton();
   }
 
   fullscreenBtnEl.addEventListener('click', () => {
