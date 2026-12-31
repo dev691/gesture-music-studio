@@ -12,6 +12,8 @@ import {
   mapPaceToBpm,
   mapPitchToFrequency,
   mapToneToCutoffHz,
+  selectDrumPiece,
+  type DrumPiece,
 } from './scales';
 
 const RAMP_TIME_SEC = 0.05;
@@ -25,6 +27,13 @@ type GlideVoiceSynth = Tone.Synth | Tone.FMSynth | Tone.MonoSynth;
 interface PresetVoicePair {
   poly: PolyVoiceSynth | Tone.MonoSynth;
   glide: GlideVoiceSynth;
+}
+
+interface DrumKitRig {
+  kick: Tone.MembraneSynth;
+  tom: Tone.MembraneSynth;
+  snare: Tone.NoiseSynth;
+  hihat: Tone.MetalSynth;
 }
 
 const DEFAULT_CONFIG: SynthConfig = {
@@ -48,13 +57,16 @@ export class SynthEngine {
   private masterFilter: Tone.Filter | null = null;
   private reverb: Tone.Reverb | null = null;
   private limiter: Tone.Limiter | null = null;
-  private voices: Record<InstrumentPreset, PresetVoicePair> | null = null;
+  private voices: Record<Exclude<InstrumentPreset, 'drum-kit'>, PresetVoicePair> | null = null;
+  private drumKit: DrumKitRig | null = null;
   private arpLoop: Tone.Loop | null = null;
 
   private activeQuantizedNotes: string[] = [];
   private isGlideVoiceActive = false;
   private arpStepIndex = 0;
   private activeArpFrequencies: number[] = [];
+  private activeDrumSelections: Array<{ piece: DrumPiece; pitchHz: number }> = [];
+  private lastDrumSignature = '';
 
   private currentNoteLabel = 'C4';
   private currentFrequencyHz = 261.6255653005986;
@@ -170,6 +182,17 @@ export class SynthEngine {
 
     const bpm = mapPaceToBpm(combinedPaceNorm);
     const cutoffHz = mapToneToCutoffHz(combinedToneNorm);
+
+    if (this.config.preset === 'drum-kit') {
+      return this.updateDrumKitFromGesture(
+        allHands,
+        triggeringHands,
+        primarySource,
+        bpm,
+        cutoffHz,
+        combinedToneNorm,
+      );
+    }
 
     const targetNotes = secondaryPitch
       ? Array.from(new Set([primaryPitch.noteLabel, secondaryPitch.noteLabel]))
@@ -296,6 +319,14 @@ export class SynthEngine {
       }
       uniqueNodes.forEach((node) => node.dispose());
       this.voices = null;
+    }
+
+    if (this.drumKit) {
+      this.drumKit.kick.dispose();
+      this.drumKit.tom.dispose();
+      this.drumKit.snare.dispose();
+      this.drumKit.hihat.dispose();
+      this.drumKit = null;
     }
 
     this.masterFilter?.dispose();
@@ -469,13 +500,147 @@ export class SynthEngine {
       'bass-lead': { poly: bassLeadMono, glide: bassLeadMono },
     };
 
+    const kick = new Tone.MembraneSynth({
+      pitchDecay: 0.05,
+      octaves: 5,
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.002, decay: 0.35, sustain: 0.01, release: 0.25 },
+    }).connect(this.masterFilter);
+    kick.volume.value = -2;
+
+    const tom = new Tone.MembraneSynth({
+      pitchDecay: 0.04,
+      octaves: 3,
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.003, decay: 0.28, sustain: 0.02, release: 0.2 },
+    }).connect(this.masterFilter);
+    tom.volume.value = -4;
+
+    const snare = new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      envelope: { attack: 0.001, decay: 0.18, sustain: 0 },
+    }).connect(this.masterFilter);
+    snare.volume.value = -6;
+
+    const hihat = new Tone.MetalSynth({
+      envelope: { attack: 0.001, decay: 0.09, release: 0.04 },
+      harmonicity: 5.1,
+      modulationIndex: 32,
+      resonance: 3800,
+      octaves: 1.5,
+    }).connect(this.masterFilter);
+    hihat.volume.value = -10;
+
+    this.drumKit = { kick, tom, snare, hihat };
+
     this.arpLoop = new Tone.Loop((time) => {
       this.onArpTick(time);
     }, '8n');
   }
 
   private getActivePair(): PresetVoicePair | null {
-    return this.voices ? this.voices[this.config.preset] : null;
+    if (!this.voices || this.config.preset === 'drum-kit') {
+      return null;
+    }
+    return this.voices[this.config.preset];
+  }
+
+  private updateDrumKitFromGesture(
+    allHands: GestureFrame[],
+    triggeringHands: GestureFrame[],
+    primarySource: GestureFrame,
+    bpm: number,
+    cutoffHz: number,
+    toneNorm: number,
+  ): AudioStatus {
+    const primaryDrum = selectDrumPiece(
+      primarySource.pitchNorm,
+      primarySource.activeFingerIndex,
+    );
+    const secondaryDrum =
+      triggeringHands.length > 1
+        ? selectDrumPiece(
+            triggeringHands[1].pitchNorm,
+            triggeringHands[1].activeFingerIndex,
+          )
+        : null;
+
+    this.currentFrequencyHz = primaryDrum.pitchHz;
+    this.currentNoteLabel =
+      secondaryDrum && secondaryDrum.label !== primaryDrum.label
+        ? `${primaryDrum.label}+${secondaryDrum.label}`
+        : primaryDrum.label;
+    this.currentBpm = bpm;
+    this.currentCutoffHz = cutoffHz;
+    this.currentVelocity = this.computeVelocity(primarySource.pinchRatio);
+
+    const selections = secondaryDrum
+      ? [
+          { piece: primaryDrum.piece, pitchHz: primaryDrum.pitchHz },
+          { piece: secondaryDrum.piece, pitchHz: secondaryDrum.pitchHz },
+        ]
+      : [{ piece: primaryDrum.piece, pitchHz: primaryDrum.pitchHz }];
+    this.activeDrumSelections = selections;
+
+    if (!this.isAudioReady || this.disposed || !this.masterFilter || !this.reverb) {
+      return this.getStatus();
+    }
+
+    const reverbWet = 0.06 + toneNorm * 0.24;
+    this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
+    this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
+    Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
+
+    if (allHands.length === 0 || triggeringHands.length === 0) {
+      if (this.isPlaying) {
+        this.releaseAll();
+      }
+      this.lastDrumSignature = '';
+      return this.getStatus();
+    }
+
+    if (this.config.arpeggioPulse) {
+      this.releaseSustainedVoices();
+      this.ensureArpLoopStarted();
+      this.isPlaying = true;
+      return this.getStatus();
+    }
+
+    this.stopArpLoop();
+    const signature = selections.map((s) => s.piece).join('+');
+    if (signature !== this.lastDrumSignature) {
+      const now = Tone.now();
+      for (const sel of selections) {
+        this.triggerDrumHit(sel.piece, sel.pitchHz, now, this.currentVelocity);
+      }
+      this.lastDrumSignature = signature;
+    }
+
+    this.isPlaying = true;
+    return this.getStatus();
+  }
+
+  private triggerDrumHit(
+    piece: DrumPiece,
+    pitchHz: number,
+    time: number,
+    velocity: number,
+  ): void {
+    if (!this.drumKit) return;
+    switch (piece) {
+      case 'kick':
+        this.drumKit.kick.triggerAttackRelease(pitchHz, '8n', time, velocity);
+        break;
+      case 'tom':
+        this.drumKit.tom.triggerAttackRelease(pitchHz, '8n', time, velocity);
+        break;
+      case 'snare':
+        this.drumKit.snare.triggerAttackRelease('16n', time, velocity);
+        break;
+      case 'hihat':
+        this.drumKit.hihat.triggerAttackRelease(pitchHz, '32n', time, velocity * 0.85);
+        break;
+    }
   }
 
   private applyTimbreModulation(toneNorm: number, cutoffHz: number): void {
@@ -579,8 +744,34 @@ export class SynthEngine {
   }
 
   private onArpTick(time: number): void {
+    if (!this.isPlaying) {
+      return;
+    }
+
+    if (this.config.preset === 'drum-kit') {
+      const hits =
+        this.activeDrumSelections.length > 0
+          ? this.activeDrumSelections
+          : [{ piece: 'kick' as DrumPiece, pitchHz: 58 }];
+      const primaryHit = hits[0];
+      const step = this.arpStepIndex % 4;
+      this.arpStepIndex = (this.arpStepIndex + 1) % 4;
+
+      // Groove: active hand drum on downbeats/accents + crisp hi-hat/snare subdivisions
+      if (step === 0 || step === 2) {
+        for (const h of hits) {
+          this.triggerDrumHit(h.piece, h.pitchHz, time, this.currentVelocity);
+        }
+      } else {
+        const fillPiece: DrumPiece = primaryHit.piece === 'hihat' ? 'kick' : 'hihat';
+        const fillPitch = fillPiece === 'kick' ? 56 : 420;
+        this.triggerDrumHit(fillPiece, fillPitch, time, this.currentVelocity * 0.72);
+      }
+      return;
+    }
+
     const pair = this.getActivePair();
-    if (!pair || !this.isPlaying) {
+    if (!pair) {
       return;
     }
 

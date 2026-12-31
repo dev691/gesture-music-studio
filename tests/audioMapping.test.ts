@@ -11,6 +11,7 @@ import {
   midiToNoteName,
   quantizeNormToMidi,
   quantizeNoteInScale,
+  selectDrumPiece,
 } from '../src/audio/scales';
 
 const ALL_SCALES: ScaleName[] = [
@@ -160,6 +161,19 @@ describe('scales & audio mapping helpers', () => {
 
       expect(mid).toBeCloseTo(geometricMean, 4);
       expect(mid).toBeLessThan(arithmeticMean);
+    });
+  });
+
+  describe('selectDrumPiece', () => {
+    it('maps vertical height zones for index pinch and finger selections 2/3/4', () => {
+      expect(selectDrumPiece(0.1, 1).piece).toBe('kick');
+      expect(selectDrumPiece(0.4, 1).piece).toBe('tom');
+      expect(selectDrumPiece(0.65, 1).piece).toBe('snare');
+      expect(selectDrumPiece(0.9, 1).piece).toBe('hihat');
+
+      expect(selectDrumPiece(0.1, 2).piece).toBe('snare');
+      expect(selectDrumPiece(0.1, 3).piece).toBe('tom');
+      expect(selectDrumPiece(0.1, 4).piece).toBe('hihat');
     });
   });
 });

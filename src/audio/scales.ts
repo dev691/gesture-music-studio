@@ -179,3 +179,45 @@ export function mapToneToCutoffHz(toneNorm: number): number {
   const norm = clamp01(toneNorm);
   return MIN_CUTOFF_HZ * Math.pow(MAX_CUTOFF_HZ / MIN_CUTOFF_HZ, norm);
 }
+
+export type DrumPiece = 'kick' | 'tom' | 'snare' | 'hihat';
+
+/**
+ * Maps finger selection (2=Snare, 3=Tom, 4=Hi-Hat) or vertical height zones
+ * (0..1 -> Kick / Tom / Snare / Hi-Hat) to a Drum Kit voice and pitch target.
+ */
+export function selectDrumPiece(
+  pitchNorm: number,
+  activeFingerIndex: number = 0,
+): { piece: DrumPiece; label: string; pitchHz: number } {
+  const norm = clamp01(pitchNorm);
+
+  if (activeFingerIndex === 2) {
+    return { piece: 'snare', label: 'SNARE', pitchHz: 185 + norm * 55 };
+  }
+  if (activeFingerIndex === 3) {
+    return { piece: 'tom', label: 'TOM', pitchHz: 95 + norm * 75 };
+  }
+  if (activeFingerIndex === 4) {
+    return { piece: 'hihat', label: 'HI-HAT', pitchHz: 320 + norm * 280 };
+  }
+
+  if (norm < 0.28) {
+    return { piece: 'kick', label: 'KICK', pitchHz: 48 + (norm / 0.28) * 28 };
+  }
+  if (norm < 0.55) {
+    return {
+      piece: 'tom',
+      label: 'TOM',
+      pitchHz: 95 + ((norm - 0.28) / 0.27) * 70,
+    };
+  }
+  if (norm < 0.78) {
+    return { piece: 'snare', label: 'SNARE', pitchHz: 190 + ((norm - 0.55) / 0.23) * 45 };
+  }
+  return {
+    piece: 'hihat',
+    label: 'HI-HAT',
+    pitchHz: 340 + ((norm - 0.78) / 0.22) * 260,
+  };
+}

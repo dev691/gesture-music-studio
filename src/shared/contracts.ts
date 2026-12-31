@@ -40,7 +40,8 @@ export type InstrumentPreset =
   | 'warm-pad'
   | 'electric-piano'
   | 'plucked-harp'
-  | 'bass-lead';
+  | 'bass-lead'
+  | 'drum-kit';
 
 export type ScaleName =
   | 'minor-pentatonic'

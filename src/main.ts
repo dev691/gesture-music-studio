@@ -17,7 +17,8 @@ const PRESETS: Array<{ id: InstrumentPreset; label: string }> = [
   { id: 'warm-pad', label: 'Warm Pad' },
   { id: 'electric-piano', label: 'Electric Piano' },
   { id: 'plucked-harp', label: 'Plucked Harp' },
-  { id: 'bass-lead', label: 'Bass Lead' }
+  { id: 'bass-lead', label: 'Bass Lead' },
+  { id: 'drum-kit', label: 'Drum Kit' }
 ];
 
 const SCALES: Array<{ id: ScaleName; label: string }> = [
