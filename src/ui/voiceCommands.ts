@@ -149,32 +149,46 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   return null;
 }
 
+interface MinimalSpeechResultList {
+  length: number;
+  [index: number]: {
+    isFinal?: boolean;
+    [altIndex: number]: { transcript: string } | undefined;
+  };
+}
+
 interface MinimalSpeechRecognition {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onresult: ((event: { results: MinimalSpeechResultList }) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start(): void;
   stop(): void;
 }
 
 /**
- * Local Web Speech API voice command controller (zero cloud tokens).
+ * Local / browser Web Speech API voice command controller (zero AI tokens).
  */
 export class VoiceCommandController {
   private recognition: MinimalSpeechRecognition | null = null;
   private active = false;
+  private restartTimerId: number | null = null;
+  private lastActionKey = '';
+  private lastActionAtMs = 0;
   private readonly onCommand: (action: VoiceCommandAction, transcript: string) => void;
-  private readonly onStateChange?: (active: boolean, supported: boolean) => void;
+  private readonly onStateChange?: (active: boolean, supported: boolean, errorCode?: string) => void;
+  private readonly onTranscript?: (transcript: string, matched: boolean) => void;
 
   constructor(options: {
     onCommand: (action: VoiceCommandAction, transcript: string) => void;
-    onStateChange?: (active: boolean, supported: boolean) => void;
+    onStateChange?: (active: boolean, supported: boolean, errorCode?: string) => void;
+    onTranscript?: (transcript: string, matched: boolean) => void;
   }) {
     this.onCommand = options.onCommand;
     this.onStateChange = options.onStateChange;
+    this.onTranscript = options.onTranscript;
   }
 
   public isSupported(): boolean {
@@ -204,37 +218,59 @@ export class VoiceCommandController {
     };
     const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
     if (!Ctor) {
-      this.onStateChange?.(false, false);
+      this.onStateChange?.(false, false, 'unsupported');
       return false;
     }
 
     const rec = new Ctor();
     rec.continuous = true;
-    rec.interimResults = false;
-    rec.lang = 'en-US';
+    rec.interimResults = true;
+    rec.lang = typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
 
     rec.onresult = (event) => {
       const idx = event.results.length - 1;
-      const transcript = event.results[idx]?.[0]?.transcript ?? '';
+      const resultItem = event.results[idx];
+      const transcript = resultItem?.[0]?.transcript ?? '';
+      if (!transcript.trim()) return;
+
       const action = parseVoiceCommand(transcript);
-      if (action) {
-        this.onCommand(action, transcript);
+      this.onTranscript?.(transcript.trim(), Boolean(action));
+      if (!action) return;
+
+      const nowMs = Date.now();
+      const actionKey = JSON.stringify(action);
+      if (actionKey === this.lastActionKey && nowMs - this.lastActionAtMs < 1100) {
+        return;
+      }
+      this.lastActionKey = actionKey;
+      this.lastActionAtMs = nowMs;
+      this.onCommand(action, transcript);
+    };
+
+    rec.onerror = (event) => {
+      const code = event?.error ?? 'unknown';
+      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
+        this.active = false;
+        this.recognition = null;
+        this.onStateChange?.(false, true, code);
       }
     };
 
-    rec.onerror = () => {
-      // Keep running on transient no-speech errors
-    };
-
     rec.onend = () => {
-      if (this.active) {
+      if (!this.active) return;
+      if (this.restartTimerId !== null) {
+        window.clearTimeout(this.restartTimerId);
+      }
+      this.restartTimerId = window.setTimeout(() => {
+        this.restartTimerId = null;
+        if (!this.active || this.recognition !== rec) return;
         try {
           rec.start();
         } catch {
           this.active = false;
-          this.onStateChange?.(false, true);
+          this.onStateChange?.(false, true, 'stopped');
         }
-      }
+      }, 180);
     };
 
     try {
@@ -245,13 +281,17 @@ export class VoiceCommandController {
       return true;
     } catch {
       this.active = false;
-      this.onStateChange?.(false, true);
+      this.onStateChange?.(false, true, 'start-failed');
       return false;
     }
   }
 
   public stop(): void {
     this.active = false;
+    if (this.restartTimerId !== null) {
+      window.clearTimeout(this.restartTimerId);
+      this.restartTimerId = null;
+    }
     try {
       this.recognition?.stop();
     } catch {

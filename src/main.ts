@@ -407,16 +407,23 @@ function initStudio(): void {
           break;
       }
     },
-    onStateChange: (active, supported) => {
+    onTranscript: (transcript, matched) => {
+      fingerLabelEl.textContent = matched ? `Voice ✓ "${transcript}"` : `Heard: "${transcript}"`;
+    },
+    onStateChange: (active, supported, errorCode) => {
       const label = !supported
         ? 'Voice: N/A'
-        : active
-          ? 'Voice: Listening'
-          : 'Voice: Off';
+        : errorCode === 'not-allowed' || errorCode === 'service-not-allowed'
+          ? 'Voice: Mic Blocked'
+          : errorCode === 'audio-capture'
+            ? 'Voice: No Mic'
+            : active
+              ? 'Voice: Listening'
+              : 'Voice: Off';
       voiceToggleBtnEl.classList.toggle('is-active', active);
       voiceToggleBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
       voiceToggleLabelEl.textContent = label;
-      radialMenu.setItemValue('rad-voice', !supported ? 'N/A' : active ? 'Listening' : 'Off');
+      radialMenu.setItemValue('rad-voice', !supported ? 'N/A' : active ? 'Listening' : errorCode ? 'Error' : 'Off');
     }
   });
 
