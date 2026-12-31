@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import {
+  DOUBLE_PINCH_WINDOW_MS,
+  evaluateDoublePinchActivation,
+} from '../src/ui/gestureHud';
 import { buildPhysicalElements } from '../src/ui/physicalStage';
 import {
   evaluateHandZoneStrike,
@@ -73,5 +77,40 @@ describe('vrInstruments hit detection', () => {
     expect(buildPhysicalElements('plucked-harp', 'minor-pentatonic').length).toBe(8);
     expect(buildPhysicalElements('bass-lead', 'dorian').length).toBe(6);
     expect(buildPhysicalElements('warm-pad', 'major-pentatonic').length).toBe(6);
+  });
+
+  it('requires two deliberate pinches within the double-pinch window to activate an option tile', () => {
+    const idle = { armedTileId: null, armedAtMs: 0, cooldownUntilMs: 0 };
+
+    // Hovering without pinching never activates
+    const hoverOnly = evaluateDoublePinchActivation('tile-preset', false, idle, 100);
+    expect(hoverOnly.activated).toBe(false);
+    expect(hoverOnly.progress).toBe(0);
+
+    // First pinch arms the tile (50% progress) without toggling it
+    const firstPinch = evaluateDoublePinchActivation('tile-preset', true, hoverOnly.nextState, 200);
+    expect(firstPinch.activated).toBe(false);
+    expect(firstPinch.progress).toBe(0.5);
+
+    // Second pinch within window activates the tile cleanly
+    const secondPinch = evaluateDoublePinchActivation(
+      'tile-preset',
+      true,
+      firstPinch.nextState,
+      200 + DOUBLE_PINCH_WINDOW_MS - 200,
+    );
+    expect(secondPinch.activated).toBe(true);
+    expect(secondPinch.progress).toBe(1);
+
+    // Expired arm window does not trigger on a single late pinch
+    const lateArmed = evaluateDoublePinchActivation('tile-preset', true, idle, 200);
+    const lateSecond = evaluateDoublePinchActivation(
+      'tile-preset',
+      true,
+      lateArmed.nextState,
+      200 + DOUBLE_PINCH_WINDOW_MS + 100,
+    );
+    expect(lateSecond.activated).toBe(false);
+    expect(lateSecond.progress).toBe(0.5);
   });
 });

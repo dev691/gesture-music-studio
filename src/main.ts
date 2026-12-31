@@ -189,11 +189,11 @@ function initStudio(): void {
     }
   }
 
-  tilePresetEl.addEventListener('click', cyclePreset);
-  tileScaleEl.addEventListener('click', cycleScale);
-  tilePitchModeEl.addEventListener('click', togglePitchMode);
-  tilePulseEl.addEventListener('click', togglePulse);
-  tileFlipCamEl.addEventListener('click', () => {
+  tilePresetEl.addEventListener('dblclick', cyclePreset);
+  tileScaleEl.addEventListener('dblclick', cycleScale);
+  tilePitchModeEl.addEventListener('dblclick', togglePitchMode);
+  tilePulseEl.addEventListener('dblclick', togglePulse);
+  tileFlipCamEl.addEventListener('dblclick', () => {
     void flipCamera();
   });
 

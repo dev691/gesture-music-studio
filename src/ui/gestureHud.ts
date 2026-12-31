@@ -18,12 +18,77 @@ export interface GestureHudResult {
   isHoveringControls: boolean;
 }
 
-const DWELL_ACTIVATION_MS = 620;
-const TRIGGER_COOLDOWN_MS = 850;
+export interface DoublePinchState {
+  armedTileId: string | null;
+  armedAtMs: number;
+  cooldownUntilMs: number;
+}
+
+export const DOUBLE_PINCH_WINDOW_MS = 950;
+export const TRIGGER_COOLDOWN_MS = 550;
+
+/**
+ * Pure state machine requiring two deliberate pinches within `DOUBLE_PINCH_WINDOW_MS`
+ * on the same option tile before activating it, preventing accidental single-pass toggles.
+ */
+export function evaluateDoublePinchActivation(
+  tileId: string,
+  risingPinch: boolean,
+  prevState: DoublePinchState,
+  nowMs: number
+): {
+  activated: boolean;
+  progress: number;
+  nextState: DoublePinchState;
+} {
+  const isArmedValid =
+    prevState.armedTileId === tileId &&
+    nowMs - prevState.armedAtMs <= DOUBLE_PINCH_WINDOW_MS;
+
+  if (nowMs < prevState.cooldownUntilMs) {
+    return {
+      activated: false,
+      progress: 0,
+      nextState: { ...prevState, armedTileId: null, armedAtMs: 0 }
+    };
+  }
+
+  if (!risingPinch) {
+    return {
+      activated: false,
+      progress: isArmedValid ? 0.5 : 0,
+      nextState: isArmedValid
+        ? prevState
+        : { ...prevState, armedTileId: null, armedAtMs: 0 }
+    };
+  }
+
+  if (isArmedValid) {
+    return {
+      activated: true,
+      progress: 1,
+      nextState: {
+        armedTileId: null,
+        armedAtMs: 0,
+        cooldownUntilMs: nowMs + TRIGGER_COOLDOWN_MS
+      }
+    };
+  }
+
+  return {
+    activated: false,
+    progress: 0.5,
+    nextState: {
+      ...prevState,
+      armedTileId: tileId,
+      armedAtMs: nowMs
+    }
+  };
+}
 
 /**
  * Projects normalized [0..1] hand landmarks into stage viewport coordinates
- * and drives dwell-to-click or pinch-to-click interactions on on-screen HUD tiles.
+ * and requires an intentional double-pinch (or double-click) on option tiles.
  */
 export class GestureHudController {
   private readonly stageElement: HTMLElement;
@@ -32,9 +97,12 @@ export class GestureHudController {
   private mirrored: boolean;
 
   private activeTileId: string | null = null;
-  private hoverStartMs = 0;
-  private cooldownUntilMs = 0;
   private prevPinchState = false;
+  private pinchState: DoublePinchState = {
+    armedTileId: null,
+    armedAtMs: 0,
+    cooldownUntilMs: 0
+  };
 
   constructor(options: {
     stageElement: HTMLElement;
@@ -54,8 +122,12 @@ export class GestureHudController {
 
   public reset(): void {
     this.activeTileId = null;
-    this.hoverStartMs = 0;
     this.prevPinchState = false;
+    this.pinchState = {
+      armedTileId: null,
+      armedAtMs: 0,
+      cooldownUntilMs: 0
+    };
     this.clearTileVisualStates();
   }
 
@@ -117,8 +189,12 @@ export class GestureHudController {
 
     if (!matchedTile) {
       this.activeTileId = null;
-      this.hoverStartMs = 0;
       this.prevPinchState = false;
+      this.pinchState = {
+        ...this.pinchState,
+        armedTileId: null,
+        armedAtMs: 0
+      };
       return { pointers, isHoveringControls: false };
     }
 
@@ -126,27 +202,33 @@ export class GestureHudController {
 
     if (this.activeTileId !== matchedTile.id) {
       this.activeTileId = matchedTile.id;
-      this.hoverStartMs = nowMs;
       this.prevPinchState = matchedPinch;
     }
 
-    const inCooldown = nowMs < this.cooldownUntilMs;
-    const elapsed = Math.max(0, nowMs - this.hoverStartMs);
-    const dwellProgress = inCooldown ? 0 : Math.min(1, elapsed / DWELL_ACTIVATION_MS);
     const risingPinch = matchedPinch && !this.prevPinchState;
     this.prevPinchState = matchedPinch;
 
+    const evalResult = evaluateDoublePinchActivation(
+      matchedTile.id,
+      risingPinch,
+      this.pinchState,
+      nowMs
+    );
+    this.pinchState = evalResult.nextState;
+
     for (const p of pointers) {
       if (p.hoveredTileId === matchedTile.id) {
-        p.progress = dwellProgress;
+        p.progress = evalResult.progress;
       }
     }
 
-    matchedTile.element.style.setProperty('--dwell-progress', `${Math.round(dwellProgress * 100)}%`);
+    matchedTile.element.classList.toggle('is-air-armed', evalResult.progress === 0.5);
+    matchedTile.element.style.setProperty(
+      '--dwell-progress',
+      `${Math.round(evalResult.progress * 100)}%`
+    );
 
-    if (!inCooldown && (dwellProgress >= 1 || risingPinch)) {
-      this.cooldownUntilMs = nowMs + TRIGGER_COOLDOWN_MS;
-      this.hoverStartMs = nowMs;
+    if (evalResult.activated) {
       matchedTile.element.classList.add('is-air-triggered');
       window.setTimeout(() => {
         matchedTile?.element.classList.remove('is-air-triggered');
@@ -159,7 +241,7 @@ export class GestureHudController {
 
   private clearTileVisualStates(): void {
     for (const tile of this.tiles) {
-      tile.element.classList.remove('is-air-hover');
+      tile.element.classList.remove('is-air-hover', 'is-air-armed');
       tile.element.style.setProperty('--dwell-progress', '0%');
     }
   }

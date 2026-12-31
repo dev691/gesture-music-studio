@@ -273,11 +273,13 @@ button {
   color: var(--accent-cyan);
 }
 
-/* On-Screen Gesture-Controllable Setting Tiles (5 tiles) */
+/* On-Screen Gesture-Controllable Setting Tiles (Ergonomic Centered Reach) */
 .air-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
+  width: min(680px, 100%);
+  margin: 0 auto;
 }
 
 @media (min-width: 720px) {
@@ -303,6 +305,7 @@ button {
   border: 1px solid var(--border-subtle);
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
   transition: border-color 0.16s ease, transform 0.12s ease, background-color 0.16s ease;
 }
 
@@ -323,9 +326,14 @@ button {
   background: rgba(20, 32, 52, 0.88);
 }
 
+.air-tile.is-air-armed {
+  border-color: var(--accent-amber);
+  background: rgba(245, 158, 11, 0.22);
+}
+
 .air-tile.is-air-triggered {
   border-color: var(--accent-emerald);
-  background: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.34);
   transform: scale(0.97);
 }
 
@@ -356,8 +364,10 @@ button {
    ========================================================================== */
 .physical-stage {
   position: absolute;
-  inset: 122px max(12px, env(safe-area-inset-right)) 116px
+  inset: 124px max(12px, env(safe-area-inset-right)) 116px
     max(12px, env(safe-area-inset-left));
+  max-width: 980px;
+  margin: 0 auto;
   display: flex;
   align-items: stretch;
   justify-content: space-between;
