@@ -108,9 +108,19 @@
                 type="button"
                 class="btn btn-secondary cursor-pill"
                 aria-pressed="false"
-                title="Snap fingers (or press C) to open Radial Menu"
+                title="Clap twice (or press C) to open Radial Menu"
               >
-                <span id="cursor-toggle-label">Menu: Snap</span>
+                <span id="cursor-toggle-label">Menu: Clap 2x</span>
+              </button>
+
+              <button
+                id="mirror-toggle-btn"
+                type="button"
+                class="btn btn-secondary is-active"
+                aria-pressed="true"
+                title="Flip horizontal camera mirroring (Left / Right)"
+              >
+                <span id="mirror-toggle-label">Mirror: On</span>
               </button>
 
               <button
@@ -145,16 +155,19 @@
             </div>
           </header>
 
-          <!-- Guided Learning Live Countdown Banner -->
+          <!-- Guided Learning Live Countdown + Stroke Accuracy Banner -->
           <div id="guide-banner" class="guide-banner" hidden aria-live="polite">
             <div class="guide-banner-main">
+              <span id="guide-beat-dot" class="guide-beat-dot" aria-hidden="true"></span>
               <span class="guide-pill">GUIDE</span>
               <strong id="guide-target-text" class="guide-target-text">NEXT: Kick in 1.5s</strong>
+              <span id="guide-judgment-pill" class="guide-judgment-pill" data-judgment="READY">READY</span>
             </div>
             <div class="guide-countdown-track" aria-hidden="true">
               <div id="guide-countdown-bar" class="guide-countdown-bar"></div>
             </div>
             <div class="guide-stats">
+              <span id="guide-accuracy-text">Acc: 100%</span>
               <span id="guide-score-text">Score: 0</span>
               <span id="guide-streak-text">Streak: 0</span>
             </div>
@@ -177,7 +190,7 @@
             aria-label="Close Radial Menu and Resume Playing"
           >
             <span class="radial-hub-title">MENU</span>
-            <span class="radial-hub-sub">Pinch / Snap to Play</span>
+            <span class="radial-hub-sub">Clap 2x / Click to Play</span>
           </button>
         </section>
 
@@ -194,7 +207,7 @@
             <p class="placeholder-title">Initializing Camera &amp; Instruments...</p>
             <p class="placeholder-desc">
               Play with all 10 fingers across any drums, piano keys, or strings.
-              Snap your fingers anytime to open the circular settings wheel.
+              Clap your hands twice (2x) anytime to open the circular settings wheel.
             </p>
           </div>
         </div>
@@ -293,7 +306,7 @@
           </div>
 
           <p class="gesture-micro-guide">
-            10-Finger Play Mode: strike any keys, drums, or strings simultaneously • Snap fingers for Circular Settings Wheel
+            10-Finger Play Mode: strike keys, drums, or strings simultaneously • Clap hands twice (2x) for Circular Settings Wheel
           </p>
         </footer>
       </main>

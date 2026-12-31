@@ -7,6 +7,8 @@ export interface GuidedStep {
   intervalMs: number;
 }
 
+export type StrokeJudgment = 'PERFECT' | 'GOOD' | 'EARLY' | 'LATE' | 'MISS' | 'READY';
+
 export interface GuidedHudState {
   enabled: boolean;
   targetElementId: string | null;
@@ -17,11 +19,34 @@ export interface GuidedHudState {
   isHitWindow: boolean;
   score: number;
   streak: number;
+  accuracyPercent: number;
+  lastJudgment: StrokeJudgment;
   feedbackText: string;
 }
 
-const DEFAULT_STEP_INTERVAL_MS = 1800;
-const GRACE_AFTER_ZERO_MS = 900;
+const DEFAULT_STEP_INTERVAL_MS = 1600;
+const GRACE_AFTER_ZERO_MS = 750;
+
+/**
+ * Grades a stroke timing delta `(nowMs - targetHitMs)` into PERFECT / GOOD / EARLY / LATE.
+ */
+export function evaluateStrokeTiming(deltaMs: number): {
+  judgment: Exclude<StrokeJudgment, 'MISS' | 'READY'>;
+  points: number;
+  accuracyWeight: number;
+} {
+  const absDelta = Math.abs(deltaMs);
+  if (absDelta <= 180) {
+    return { judgment: 'PERFECT', points: 25, accuracyWeight: 1 };
+  }
+  if (absDelta <= 380) {
+    return { judgment: 'GOOD', points: 15, accuracyWeight: 0.8 };
+  }
+  if (deltaMs < 0) {
+    return { judgment: 'EARLY', points: 8, accuracyWeight: 0.5 };
+  }
+  return { judgment: 'LATE', points: 8, accuracyWeight: 0.5 };
+}
 
 /**
  * Generates a musical sequence of target element IDs tailored to each
@@ -102,7 +127,8 @@ export function buildGuidedLesson(
 }
 
 /**
- * Pure step-by-step countdown & hit evaluation controller for Guided Learning mode.
+ * Step-by-step countdown, live song beat sync, and stroke timing analyzer
+ * for Guided Learning mode.
  */
 export class GuidedCoach {
   private enabled = false;
@@ -111,7 +137,11 @@ export class GuidedCoach {
   private stepStartedMs = 0;
   private score = 0;
   private streak = 0;
+  private totalAttempts = 0;
+  private accuracySum = 0;
+  private lastJudgment: StrokeJudgment = 'READY';
   private feedbackText = 'Ready';
+  private stepIntervalMs = DEFAULT_STEP_INTERVAL_MS;
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -121,25 +151,41 @@ export class GuidedCoach {
     enabled: boolean,
     preset: InstrumentPreset,
     elements: readonly PhysicalElementDef[],
-    nowMs = performance.now()
+    nowMs = performance.now(),
+    stepIntervalMs: number = DEFAULT_STEP_INTERVAL_MS
   ): void {
     this.enabled = enabled;
     this.score = 0;
     this.streak = 0;
+    this.totalAttempts = 0;
+    this.accuracySum = 0;
+    this.lastJudgment = 'READY';
     this.stepIndex = 0;
     this.stepStartedMs = nowMs;
-    this.steps = buildGuidedLesson(preset, elements);
-    this.feedbackText = enabled ? 'Follow the glow!' : 'Off';
+    this.stepIntervalMs = Math.max(600, stepIntervalMs);
+    this.steps = buildGuidedLesson(preset, elements, this.stepIntervalMs);
+    this.feedbackText = enabled ? 'Follow the beat!' : 'Off';
   }
 
   public setLesson(
     preset: InstrumentPreset,
     elements: readonly PhysicalElementDef[],
-    nowMs = performance.now()
+    nowMs = performance.now(),
+    stepIntervalMs: number = this.stepIntervalMs
   ): void {
-    this.steps = buildGuidedLesson(preset, elements);
+    this.stepIntervalMs = Math.max(600, stepIntervalMs);
+    this.steps = buildGuidedLesson(preset, elements, this.stepIntervalMs);
     this.stepIndex = 0;
     this.stepStartedMs = nowMs;
+  }
+
+  public syncStepIntervalMs(nextIntervalMs: number): void {
+    const clamped = Math.max(600, Math.min(2600, nextIntervalMs));
+    if (Math.abs(clamped - this.stepIntervalMs) < 40) return;
+    this.stepIntervalMs = clamped;
+    for (const step of this.steps) {
+      step.intervalMs = clamped;
+    }
   }
 
   public recordStrikes(struckElementIds: readonly string[], nowMs = performance.now()): boolean {
@@ -151,9 +197,16 @@ export class GuidedCoach {
     if (!currentStep) return false;
 
     if (struckElementIds.includes(currentStep.elementId)) {
-      this.score += 10 + Math.min(20, this.streak * 2);
+      const targetHitMs = this.stepStartedMs + currentStep.intervalMs;
+      const deltaMs = nowMs - targetHitMs;
+      const { judgment, points, accuracyWeight } = evaluateStrokeTiming(deltaMs);
+
+      this.totalAttempts += 1;
+      this.accuracySum += accuracyWeight;
+      this.lastJudgment = judgment;
+      this.score += points + Math.min(20, this.streak * 2);
       this.streak += 1;
-      this.feedbackText = `Nice! ${currentStep.label}`;
+      this.feedbackText = `${judgment}! ${currentStep.label}`;
       this.advanceStep(nowMs);
       return true;
     }
@@ -173,6 +226,8 @@ export class GuidedCoach {
         isHitWindow: false,
         score: this.score,
         streak: this.streak,
+        accuracyPercent: this.getAccuracyPercent(),
+        lastJudgment: this.lastJudgment,
         feedbackText: 'Guide Off'
       };
     }
@@ -182,7 +237,9 @@ export class GuidedCoach {
 
     if (elapsed >= currentStep.intervalMs + GRACE_AFTER_ZERO_MS) {
       this.streak = 0;
-      this.feedbackText = `Next: ${this.steps[(this.stepIndex + 1) % this.steps.length].label}`;
+      this.totalAttempts += 1;
+      this.lastJudgment = 'MISS';
+      this.feedbackText = `Missed ${currentStep.label}`;
       this.advanceStep(nowMs);
     }
 
@@ -199,11 +256,18 @@ export class GuidedCoach {
       targetLabel: active.label,
       countdownSeconds: Number((remainingMs / 1000).toFixed(1)),
       progressNorm,
-      isHitWindow: remainingMs <= 450,
+      isHitWindow: remainingMs <= 380,
       score: this.score,
       streak: this.streak,
-      feedbackText: remainingMs <= 300 ? `STRIKE ${active.label}!` : this.feedbackText
+      accuracyPercent: this.getAccuracyPercent(),
+      lastJudgment: this.lastJudgment,
+      feedbackText: remainingMs <= 260 ? `STRIKE ${active.label}!` : this.feedbackText
     };
+  }
+
+  private getAccuracyPercent(): number {
+    if (this.totalAttempts === 0) return 100;
+    return Math.round((this.accuracySum / this.totalAttempts) * 100);
   }
 
   private advanceStep(nowMs: number): void {

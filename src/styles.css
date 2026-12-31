@@ -859,6 +859,49 @@ button {
   gap: 8px;
 }
 
+.guide-beat-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  transition: transform 0.06s linear, box-shadow 0.06s linear;
+}
+
+.guide-judgment-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--text-secondary);
+}
+
+.guide-judgment-pill[data-judgment='PERFECT'] {
+  background: rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.6);
+}
+
+.guide-judgment-pill[data-judgment='GOOD'] {
+  background: rgba(34, 211, 238, 0.24);
+  color: #67e8f9;
+  border: 1px solid rgba(34, 211, 238, 0.55);
+}
+
+.guide-judgment-pill[data-judgment='EARLY'],
+.guide-judgment-pill[data-judgment='LATE'] {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.guide-judgment-pill[data-judgment='MISS'] {
+  background: rgba(244, 63, 94, 0.24);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.55);
+}
+
 .guide-pill {
   padding: 2px 7px;
   border-radius: 999px;

@@ -53,8 +53,11 @@ export class BackingTrackEngine {
   private bassSynth: Tone.MonoSynth | null = null;
   private hatSynth: Tone.MetalSynth | null = null;
   private kickSynth: Tone.MembraneSynth | null = null;
+  private analyser: Tone.Analyser | null = null;
   private sequenceLoop: Tone.Loop | null = null;
   private step = 0;
+  private lastBeatPerfMs = 0;
+  private currentBpm = 100;
 
   public getTrackId(): BackingTrackId {
     return this.trackId;
@@ -79,9 +82,44 @@ export class BackingTrackEngine {
     this.ensureGraph();
     const meta = BACKING_TRACKS.find((t) => t.id === trackId);
     if (meta) {
+      this.currentBpm = meta.bpm;
       Tone.getTransport().bpm.rampTo(meta.bpm, 0.15);
     }
     this.start();
+  }
+
+  /**
+   * Returns live song tempo, beat interval (2-beat groove), and real-time audio energy [0..1]
+   * so GuidedCoach can synchronize targets and grade stroke timing against the live song.
+   */
+  public getLiveMusicAnalysis(): {
+    active: boolean;
+    bpm: number;
+    beatIntervalMs: number;
+    energyNorm: number;
+    lastBeatPerfMs: number;
+  } {
+    const active = this.trackId !== 'off' && this.initialized;
+    let energyNorm = 0;
+    if (active && this.analyser) {
+      const values = this.analyser.getValue();
+      if (values instanceof Float32Array && values.length > 0) {
+        let sumSq = 0;
+        for (let i = 0; i < values.length; i += 1) {
+          sumSq += values[i] * values[i];
+        }
+        const rms = Math.sqrt(sumSq / values.length);
+        energyNorm = Math.min(1, rms * 4.5);
+      }
+    }
+    const quarterMs = 60000 / Math.max(40, this.currentBpm);
+    return {
+      active,
+      bpm: this.currentBpm,
+      beatIntervalMs: Math.round(quarterMs * 2), // 2-beat groove step for comfortable air strikes
+      energyNorm,
+      lastBeatPerfMs: this.lastBeatPerfMs
+    };
   }
 
   public start(): void {
@@ -114,12 +152,14 @@ export class BackingTrackEngine {
     this.bassSynth?.dispose();
     this.hatSynth?.dispose();
     this.kickSynth?.dispose();
+    this.analyser?.dispose();
     this.masterGain?.dispose();
     this.sequenceLoop = null;
     this.chordsSynth = null;
     this.bassSynth = null;
     this.hatSynth = null;
     this.kickSynth = null;
+    this.analyser = null;
     this.masterGain = null;
     this.initialized = false;
     this.disposed = true;
@@ -129,6 +169,8 @@ export class BackingTrackEngine {
     if (this.initialized || this.disposed) return;
 
     this.masterGain = new Tone.Gain(0.32 * this.volumeNorm).toDestination();
+    this.analyser = new Tone.Analyser('waveform', 128);
+    this.masterGain.connect(this.analyser);
 
     this.chordsSynth = new Tone.PolySynth({
       voice: Tone.FMSynth,
@@ -178,6 +220,9 @@ export class BackingTrackEngine {
     this.step = (this.step + 1) % 32;
     const barStep = currentStep % 8;
     const barIdx = Math.floor(currentStep / 8) % 4;
+    if (barStep % 2 === 0) {
+      this.lastBeatPerfMs = performance.now();
+    }
 
     if (this.trackId === 'lofi-chill') {
       if (barStep === 0) {

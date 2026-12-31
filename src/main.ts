@@ -13,10 +13,10 @@ import type {
   ScaleName
 } from './shared/contracts';
 import { CanvasOverlay } from './ui/canvasOverlay';
+import { DoubleClapDetector } from './ui/clapDetector';
 import { GuidedCoach } from './ui/guidedCoach';
 import { PhysicalInstrumentStage } from './ui/physicalStage';
 import { RadialMenuController } from './ui/radialMenu';
-import { SnapGestureDetector } from './ui/snapDetector';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
 import { HandTracker } from './vision/handTracker';
 
@@ -76,11 +76,16 @@ function initStudio(): void {
   const fullscreenLabelEl = getRequiredElement<HTMLSpanElement>('fullscreen-label');
   const cursorToggleBtnEl = getRequiredElement<HTMLButtonElement>('cursor-toggle-btn');
   const cursorToggleLabelEl = getRequiredElement<HTMLSpanElement>('cursor-toggle-label');
+  const mirrorToggleBtnEl = getRequiredElement<HTMLButtonElement>('mirror-toggle-btn');
+  const mirrorToggleLabelEl = getRequiredElement<HTMLSpanElement>('mirror-toggle-label');
   const guideToggleBtnEl = getRequiredElement<HTMLButtonElement>('guide-toggle-btn');
   const guideToggleLabelEl = getRequiredElement<HTMLSpanElement>('guide-toggle-label');
   const guideBannerEl = getRequiredElement<HTMLDivElement>('guide-banner');
+  const guideBeatDotEl = getRequiredElement<HTMLSpanElement>('guide-beat-dot');
   const guideTargetTextEl = getRequiredElement<HTMLElement>('guide-target-text');
+  const guideJudgmentPillEl = getRequiredElement<HTMLSpanElement>('guide-judgment-pill');
   const guideCountdownBarEl = getRequiredElement<HTMLDivElement>('guide-countdown-bar');
+  const guideAccuracyTextEl = getRequiredElement<HTMLSpanElement>('guide-accuracy-text');
   const guideScoreTextEl = getRequiredElement<HTMLSpanElement>('guide-score-text');
   const guideStreakTextEl = getRequiredElement<HTMLSpanElement>('guide-streak-text');
 
@@ -121,7 +126,7 @@ function initStudio(): void {
   });
   const backingTrack = new BackingTrackEngine();
   const guidedCoach = new GuidedCoach();
-  const snapDetector = new SnapGestureDetector();
+  const clapDetector = new DoubleClapDetector();
 
   let presetIndex = 0;
   let scaleIndex = 0;
@@ -131,6 +136,7 @@ function initStudio(): void {
   let volumePercent = 80;
 
   let facingMode: CameraFacingMode = 'user';
+  let isMirrored = true;
   let isCameraRunning = false;
   let isToggling = false;
   let menuOpen = false;
@@ -179,7 +185,7 @@ function initStudio(): void {
     physicalStageEl.classList.toggle('is-menu-locked', next);
     cursorToggleBtnEl.classList.toggle('is-active', next);
     cursorToggleBtnEl.setAttribute('aria-pressed', next ? 'true' : 'false');
-    cursorToggleLabelEl.textContent = next ? 'Menu: OPEN (Snap)' : 'Menu: Snap';
+    cursorToggleLabelEl.textContent = next ? 'Menu: OPEN (Clap 2x)' : 'Menu: Clap 2x';
     if (next) {
       synth.releaseAll();
     }
@@ -245,11 +251,14 @@ function initStudio(): void {
 
   function toggleGuidedMode(): void {
     const nextEnabled = !guidedCoach.isEnabled();
+    const musicAnalysis = backingTrack.getLiveMusicAnalysis();
+    const intervalMs = musicAnalysis.active ? musicAnalysis.beatIntervalMs : 1600;
     guidedCoach.setEnabled(
       nextEnabled,
       PRESETS[presetIndex].id,
       physicalStage.getElements(),
-      performance.now()
+      performance.now(),
+      intervalMs
     );
     guideToggleBtnEl.classList.toggle('is-active', nextEnabled);
     guideToggleBtnEl.setAttribute('aria-pressed', nextEnabled ? 'true' : 'false');
@@ -265,8 +274,9 @@ function initStudio(): void {
     const nextMode: CameraFacingMode =
       facingMode === 'user' ? 'environment' : 'user';
     facingMode = nextMode;
+    isMirrored = nextMode === 'user';
     radialMenu.setItemValue('rad-cam', nextMode === 'user' ? 'Front' : 'Rear');
-    applyMirroring(nextMode);
+    applyMirroring(isMirrored);
     if (isCameraRunning) {
       try {
         await tracker.switchCamera(nextMode);
@@ -276,6 +286,12 @@ function initStudio(): void {
       }
     }
   }
+
+  function toggleMirror(): void {
+    applyMirroring(!isMirrored);
+  }
+
+  mirrorToggleBtnEl.addEventListener('click', toggleMirror);
 
   guideToggleBtnEl.addEventListener('click', toggleGuidedMode);
 
@@ -390,12 +406,15 @@ function initStudio(): void {
   });
   document.addEventListener('fullscreenchange', syncFullscreenButton);
 
-  function applyMirroring(mode: CameraFacingMode): void {
-    const mirrored = mode === 'user';
+  function applyMirroring(mirrored: boolean): void {
+    isMirrored = mirrored;
     videoEl.classList.toggle('is-mirrored', mirrored);
     overlay.setMirrored(mirrored);
     radialMenu.setMirrored(mirrored);
     physicalStage.setMirrored(mirrored);
+    mirrorToggleBtnEl.classList.toggle('is-active', mirrored);
+    mirrorToggleBtnEl.setAttribute('aria-pressed', mirrored ? 'true' : 'false');
+    mirrorToggleLabelEl.textContent = mirrored ? 'Mirror: On' : 'Mirror: Off';
   }
 
   function updateHud(
@@ -431,8 +450,13 @@ function initStudio(): void {
       refreshAudioUnlockBanner();
 
       const nowMs = performance.now();
-      if (snapDetector.update(frame, nowMs)) {
+      const clapRes = clapDetector.update(frame, nowMs);
+      if (clapRes.triggered) {
         setMenuOpen(!menuOpen);
+      } else if (clapRes.firstClapArmed && !menuOpen) {
+        cursorToggleLabelEl.textContent = 'Clap 1/2...';
+      } else {
+        cursorToggleLabelEl.textContent = menuOpen ? 'Menu: OPEN (Clap 2x)' : 'Menu: Clap 2x';
       }
 
       let hoveredCount = 0;
@@ -597,7 +621,7 @@ function initStudio(): void {
     void tryRequestFullscreen();
 
     try {
-      applyMirroring(facingMode);
+      applyMirroring(isMirrored);
       await tracker.start(facingMode);
 
       isCameraRunning = true;
@@ -625,7 +649,7 @@ function initStudio(): void {
   function stopStudio(): void {
     tracker.stop();
     synth.releaseAll();
-    snapDetector.reset();
+    clapDetector.reset();
     setMenuOpen(false);
     physicalStage.reset();
     overlay.clear();
@@ -668,15 +692,25 @@ function initStudio(): void {
 
   let hudRafId: number | null = null;
   const syncLoop = () => {
+    const musicAnalysis = backingTrack.getLiveMusicAnalysis();
     if (guidedCoach.isEnabled()) {
+      if (musicAnalysis.active) {
+        guidedCoach.syncStepIntervalMs(musicAnalysis.beatIntervalMs);
+      }
       const guideState = guidedCoach.update(performance.now());
       physicalStage.applyGuidedState(guideState);
       guideTargetTextEl.textContent = guideState.isHitWindow
         ? `STRIKE ${guideState.targetLabel}!`
         : `NEXT: ${guideState.targetLabel} in ${guideState.countdownSeconds.toFixed(1)}s`;
       guideCountdownBarEl.style.width = `${Math.round(guideState.progressNorm * 100)}%`;
+      guideJudgmentPillEl.textContent = guideState.lastJudgment;
+      guideJudgmentPillEl.dataset.judgment = guideState.lastJudgment;
+      guideAccuracyTextEl.textContent = `Acc: ${guideState.accuracyPercent}%`;
       guideScoreTextEl.textContent = `Score: ${guideState.score}`;
       guideStreakTextEl.textContent = `Streak: ${guideState.streak}`;
+      const beatScale = 1 + musicAnalysis.energyNorm * 0.85;
+      guideBeatDotEl.style.transform = `scale(${beatScale.toFixed(2)})`;
+      guideBeatDotEl.style.boxShadow = `0 0 ${Math.round(4 + musicAnalysis.energyNorm * 14)}px #22d3ee`;
     }
 
     if (latestTouchState.active && !isCameraRunning) {
