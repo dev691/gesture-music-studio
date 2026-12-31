@@ -1,5 +1,6 @@
 import type { AudioStatus, GestureFrame, Point3D } from '../shared/contracts';
 import { HAND_CONNECTIONS } from '../vision/gestureExtractor';
+import type { AirPointerRenderState } from './gestureHud';
 
 const FINGERTIP_INDICES = new Set([4, 8, 12, 16, 20]);
 const PINCH_TARGET_LANDMARKS: Record<1 | 2 | 3 | 4, number> = {
@@ -73,7 +74,7 @@ export class CanvasOverlay {
   public render(
     frame: GestureFrame | null,
     audioStatus: AudioStatus,
-    options?: { showHudBars?: boolean }
+    options?: { showHudBars?: boolean; airPointers?: AirPointerRenderState[] }
   ): void {
     this.syncDimensions();
     const width = this.cssWidth;
@@ -93,12 +94,21 @@ export class CanvasOverlay {
 
     if (frame?.isPresent && frame.landmarks.length >= 21) {
       const transform = this.computeCoverTransform(width, height);
-      this.drawSkeleton(frame.landmarks, transform, frame.triggerActive);
-      this.drawPinchIndicator(frame, transform);
-      this.drawLandmarks(frame.landmarks, transform, frame);
+      const handsToDraw = [frame, ...(frame.secondaryHands ?? [])];
+      handsToDraw.forEach((handFrame, index) => {
+        if (!handFrame.isPresent || handFrame.landmarks.length < 21) return;
+        const isSecondary = index > 0;
+        this.drawSkeleton(handFrame.landmarks, transform, handFrame.triggerActive, isSecondary);
+        this.drawPinchIndicator(handFrame, transform);
+        this.drawLandmarks(handFrame.landmarks, transform, handFrame, isSecondary);
+      });
     }
 
-    if (options?.showHudBars ?? true) {
+    if (options?.airPointers && options.airPointers.length > 0) {
+      this.drawAirPointers(options.airPointers);
+    }
+
+    if (options?.showHudBars ?? false) {
       this.drawOverlayHudBars(width, height, audioStatus);
     }
   }
@@ -165,7 +175,8 @@ export class CanvasOverlay {
   private drawSkeleton(
     landmarks: Point3D[],
     transform: CoverTransform,
-    triggerActive: boolean
+    triggerActive: boolean,
+    isSecondary = false
   ): void {
     const ctx = this.ctx;
     ctx.save();
@@ -173,11 +184,15 @@ export class CanvasOverlay {
     ctx.lineJoin = 'round';
     ctx.lineWidth = triggerActive ? 3 : 2.2;
     ctx.strokeStyle = triggerActive
-      ? 'rgba(16, 185, 129, 0.85)'
-      : 'rgba(34, 211, 238, 0.7)';
+      ? 'rgba(16, 185, 129, 0.88)'
+      : isSecondary
+        ? 'rgba(168, 85, 247, 0.78)'
+        : 'rgba(34, 211, 238, 0.72)';
     ctx.shadowColor = triggerActive
       ? 'rgba(16, 185, 129, 0.45)'
-      : 'rgba(34, 211, 238, 0.35)';
+      : isSecondary
+        ? 'rgba(168, 85, 247, 0.35)'
+        : 'rgba(34, 211, 238, 0.35)';
     ctx.shadowBlur = 8;
 
     ctx.beginPath();
@@ -244,7 +259,8 @@ export class CanvasOverlay {
   private drawLandmarks(
     landmarks: Point3D[],
     transform: CoverTransform,
-    frame: GestureFrame
+    frame: GestureFrame,
+    isSecondary = false
   ): void {
     const ctx = this.ctx;
     const activeTargetIdx =
@@ -269,9 +285,9 @@ export class CanvasOverlay {
       if (isActivePinchTip) {
         ctx.fillStyle = '#10b981';
       } else if (isTip) {
-        ctx.fillStyle = '#a855f7';
+        ctx.fillStyle = isSecondary ? '#f59e0b' : '#a855f7';
       } else if (isWrist) {
-        ctx.fillStyle = '#22d3ee';
+        ctx.fillStyle = isSecondary ? '#a855f7' : '#22d3ee';
       } else {
         ctx.fillStyle = '#e2e8f0';
       }
@@ -283,6 +299,44 @@ export class CanvasOverlay {
         ctx.stroke();
       }
     }
+    ctx.restore();
+  }
+
+  private drawAirPointers(pointers: AirPointerRenderState[]): void {
+    const ctx = this.ctx;
+    ctx.save();
+
+    for (const pointer of pointers) {
+      if (!pointer.hoveredTileId) continue;
+
+      // Outer glow ring
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.4)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Dwell progress arc
+      if (pointer.progress > 0) {
+        const startAngle = -Math.PI / 2;
+        const endAngle = startAngle + pointer.progress * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(pointer.x, pointer.y, 18, startAngle, endAngle);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 12;
+        ctx.stroke();
+      }
+
+      // Inner cursor dot
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 

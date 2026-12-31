@@ -32,6 +32,8 @@ export interface GestureFrame {
   toneNorm: number;
   /** Frame timestamp in milliseconds. */
   timestampMs: number;
+  /** Additional simultaneously tracked hands (when numHands > 1). */
+  secondaryHands?: GestureFrame[];
 }
 
 export type InstrumentPreset =

@@ -51,9 +51,10 @@ export class SynthEngine {
   private voices: Record<InstrumentPreset, PresetVoicePair> | null = null;
   private arpLoop: Tone.Loop | null = null;
 
-  private activeQuantizedNote: string | null = null;
+  private activeQuantizedNotes: string[] = [];
   private isGlideVoiceActive = false;
   private arpStepIndex = 0;
+  private activeArpFrequencies: number[] = [];
 
   private currentNoteLabel = 'C4';
   private currentFrequencyHz = 261.6255653005986;
@@ -134,33 +135,70 @@ export class SynthEngine {
    * and triggering, gliding, pulsing, or releasing notes.
    */
   public updateFromGesture(frame: GestureFrame): AudioStatus {
-    const { frequencyHz, noteLabel } = mapPitchToFrequency(
-      frame.pitchNorm,
+    const allHands = [frame, ...(frame.secondaryHands ?? [])].filter((h) => h.isPresent);
+    const triggeringHands = allHands.filter((h) => h.triggerActive);
+    const primarySource = triggeringHands[0] ?? frame;
+
+    const primaryPitch = mapPitchToFrequency(
+      primarySource.pitchNorm,
       this.config.scale,
       this.config.pitchMode,
-      frame.activeFingerIndex,
+      primarySource.activeFingerIndex,
     );
-    const bpm = mapPaceToBpm(frame.paceNorm);
-    const cutoffHz = mapToneToCutoffHz(frame.toneNorm);
-    const toneNorm = clamp01(frame.toneNorm);
 
-    this.currentFrequencyHz = frequencyHz;
-    this.currentNoteLabel = noteLabel;
+    const secondaryPitch =
+      triggeringHands.length > 1
+        ? mapPitchToFrequency(
+            triggeringHands[1].pitchNorm,
+            this.config.scale,
+            this.config.pitchMode,
+            triggeringHands[1].activeFingerIndex,
+          )
+        : null;
+
+    // When two hands are visible, combine hand motion for pace and palm spread for tone.
+    const combinedPaceNorm =
+      allHands.length > 1
+        ? Math.max(...allHands.map((h) => clamp01(h.paceNorm)))
+        : clamp01(frame.paceNorm);
+    const combinedToneNorm =
+      allHands.length > 1
+        ? clamp01(
+            allHands.reduce((acc, h) => acc + clamp01(h.toneNorm), 0) / allHands.length
+          )
+        : clamp01(frame.toneNorm);
+
+    const bpm = mapPaceToBpm(combinedPaceNorm);
+    const cutoffHz = mapToneToCutoffHz(combinedToneNorm);
+
+    const targetNotes = secondaryPitch
+      ? Array.from(new Set([primaryPitch.noteLabel, secondaryPitch.noteLabel]))
+      : [primaryPitch.noteLabel];
+    const targetFrequencies = secondaryPitch
+      ? [primaryPitch.frequencyHz, secondaryPitch.frequencyHz]
+      : [primaryPitch.frequencyHz];
+
+    this.currentFrequencyHz = primaryPitch.frequencyHz;
+    this.currentNoteLabel =
+      secondaryPitch && secondaryPitch.noteLabel !== primaryPitch.noteLabel
+        ? `${primaryPitch.noteLabel}+${secondaryPitch.noteLabel}`
+        : primaryPitch.noteLabel;
     this.currentBpm = bpm;
     this.currentCutoffHz = cutoffHz;
-    this.currentVelocity = this.computeVelocity(frame.pinchRatio);
+    this.currentVelocity = this.computeVelocity(primarySource.pinchRatio);
+    this.activeArpFrequencies = targetFrequencies;
 
     if (!this.isAudioReady || this.disposed || !this.masterFilter || !this.reverb) {
       return this.getStatus();
     }
 
-    const reverbWet = REVERB_WET_MIN + toneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
+    const reverbWet = REVERB_WET_MIN + combinedToneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
     this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
     this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
     Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
-    this.applyTimbreModulation(toneNorm, cutoffHz);
+    this.applyTimbreModulation(combinedToneNorm, cutoffHz);
 
-    if (!frame.isPresent || !frame.triggerActive) {
+    if (allHands.length === 0 || triggeringHands.length === 0) {
       if (this.isPlaying) {
         this.releaseAll();
       }
@@ -177,9 +215,9 @@ export class SynthEngine {
     this.stopArpLoop();
 
     if (this.config.pitchMode === 'glide') {
-      this.driveGlideVoice(frequencyHz);
+      this.driveGlideVoice(primaryPitch.frequencyHz);
     } else {
-      this.driveQuantizedVoice(noteLabel);
+      this.driveQuantizedVoices(targetNotes);
     }
 
     this.isPlaying = true;
@@ -453,9 +491,9 @@ export class SynthEngine {
     }
   }
 
-  private driveQuantizedVoice(noteLabel: string): void {
+  private driveQuantizedVoices(noteLabels: string[]): void {
     const pair = this.getActivePair();
-    if (!pair) {
+    if (!pair || noteLabels.length === 0) {
       return;
     }
 
@@ -467,24 +505,29 @@ export class SynthEngine {
 
     const now = Tone.now();
     if (pair.poly instanceof Tone.MonoSynth) {
-      if (this.activeQuantizedNote === null) {
-        pair.poly.triggerAttack(noteLabel, now, this.currentVelocity);
-        this.activeQuantizedNote = noteLabel;
-      } else if (this.activeQuantizedNote !== noteLabel) {
-        pair.poly.setNote(noteLabel, now);
-        this.activeQuantizedNote = noteLabel;
+      const targetNote = noteLabels[0];
+      if (this.activeQuantizedNotes.length === 0) {
+        pair.poly.triggerAttack(targetNote, now, this.currentVelocity);
+      } else if (this.activeQuantizedNotes[0] !== targetNote) {
+        pair.poly.setNote(targetNote, now);
       }
+      this.activeQuantizedNotes = [targetNote];
       return;
     }
 
-    if (this.activeQuantizedNote === null) {
-      pair.poly.triggerAttack(noteLabel, now, this.currentVelocity);
-      this.activeQuantizedNote = noteLabel;
-    } else if (this.activeQuantizedNote !== noteLabel) {
-      pair.poly.triggerRelease(this.activeQuantizedNote, now);
-      pair.poly.triggerAttack(noteLabel, now, this.currentVelocity);
-      this.activeQuantizedNote = noteLabel;
+    const targetSet = new Set(noteLabels);
+    const prevSet = new Set(this.activeQuantizedNotes);
+
+    const toRelease = this.activeQuantizedNotes.filter((n) => !targetSet.has(n));
+    const toAttack = noteLabels.filter((n) => !prevSet.has(n));
+
+    if (toRelease.length > 0) {
+      pair.poly.triggerRelease(toRelease, now);
     }
+    if (toAttack.length > 0) {
+      pair.poly.triggerAttack(toAttack, now, this.currentVelocity);
+    }
+    this.activeQuantizedNotes = [...noteLabels];
   }
 
   private driveGlideVoice(frequencyHz: number): void {
@@ -493,14 +536,14 @@ export class SynthEngine {
       return;
     }
 
-    if (this.activeQuantizedNote !== null) {
+    if (this.activeQuantizedNotes.length > 0) {
       if (pair.poly instanceof Tone.MonoSynth) {
         // MonoSynth shares poly and glide instances; transition seamlessly
-        this.activeQuantizedNote = null;
+        this.activeQuantizedNotes = [];
         this.isGlideVoiceActive = true;
       } else {
-        pair.poly.triggerRelease(this.activeQuantizedNote, Tone.now());
-        this.activeQuantizedNote = null;
+        pair.poly.triggerRelease(this.activeQuantizedNotes, Tone.now());
+        this.activeQuantizedNotes = [];
       }
     }
 
@@ -541,16 +584,21 @@ export class SynthEngine {
       return;
     }
 
+    const baseFreqs =
+      this.activeArpFrequencies.length > 0
+        ? this.activeArpFrequencies
+        : [this.currentFrequencyHz];
+    const baseFreq = baseFreqs[this.arpStepIndex % baseFreqs.length];
     const ratio = ARP_RATIO_PATTERN[this.arpStepIndex % ARP_RATIO_PATTERN.length];
     this.arpStepIndex = (this.arpStepIndex + 1) % ARP_RATIO_PATTERN.length;
-    const stepFrequencyHz = this.currentFrequencyHz * ratio;
+    const stepFrequencyHz = baseFreq * ratio;
 
     pair.poly.triggerAttackRelease(stepFrequencyHz, '16n', time, this.currentVelocity);
   }
 
   private releaseSustainedVoices(): void {
     if (!this.voices) {
-      this.activeQuantizedNote = null;
+      this.activeQuantizedNotes = [];
       this.isGlideVoiceActive = false;
       return;
     }
@@ -567,7 +615,7 @@ export class SynthEngine {
       }
     }
 
-    this.activeQuantizedNote = null;
+    this.activeQuantizedNotes = [];
     this.isGlideVoiceActive = false;
   }
 

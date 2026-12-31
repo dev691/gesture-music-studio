@@ -36,10 +36,10 @@ function normalizeHandedness(raw?: string): Handedness {
   return 'Unknown';
 }
 
-function extractResultHandedness(result: HandLandmarkerResult): Handedness {
+function extractResultHandednessAt(result: HandLandmarkerResult, index: number): Handedness {
   const category =
-    result.handedness?.[0]?.[0]?.categoryName ??
-    result.handednesses?.[0]?.[0]?.categoryName;
+    result.handedness?.[index]?.[0]?.categoryName ??
+    result.handednesses?.[index]?.[0]?.categoryName;
   return normalizeHandedness(category);
 }
 
@@ -175,7 +175,7 @@ export class HandTracker {
   private runToken = 0;
   private lastVideoTime = -1;
   private lastInferenceTimestampMs = 0;
-  private extractorState: ExtractorState = createInitialExtractorState();
+  private extractorStates = new Map<string, ExtractorState>();
 
   constructor(options: HandTrackerOptions) {
     this.videoElement = options.videoElement;
@@ -240,7 +240,7 @@ export class HandTracker {
         return;
       }
 
-      this.extractorState = createInitialExtractorState();
+      this.extractorStates.clear();
       this.lastVideoTime = -1;
       this.setStatus('running');
       this.scheduleNextFrame(token);
@@ -263,7 +263,7 @@ export class HandTracker {
       this.rafId = null;
     }
     this.stopStreamOnly();
-    this.extractorState = createInitialExtractorState();
+    this.extractorStates.clear();
     this.lastVideoTime = -1;
 
     if (this.status !== 'idle') {
@@ -337,10 +337,10 @@ export class HandTracker {
             delegate: 'GPU',
           },
           runningMode: 'VIDEO',
-          numHands: 1,
-          minHandDetectionConfidence: 0.55,
-          minHandPresenceConfidence: 0.55,
-          minTrackingConfidence: 0.5,
+          numHands: 2,
+          minHandDetectionConfidence: 0.45,
+          minHandPresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
         });
       } catch {
         // Fallback to CPU delegate when WebGL/GPU initialization fails on restricted devices.
@@ -350,10 +350,10 @@ export class HandTracker {
             delegate: 'CPU',
           },
           runningMode: 'VIDEO',
-          numHands: 1,
-          minHandDetectionConfidence: 0.55,
-          minHandPresenceConfidence: 0.55,
-          minTrackingConfidence: 0.5,
+          numHands: 2,
+          minHandDetectionConfidence: 0.45,
+          minHandPresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
         });
       }
     })();
@@ -403,29 +403,67 @@ export class HandTracker {
     this.lastInferenceTimestampMs = nowMs;
 
     const result = this.landmarker.detectForVideo(this.videoElement, nowMs);
-    const rawLandmarks = result.landmarks?.[0];
+    const allLandmarks = result.landmarks ?? [];
 
-    if (!rawLandmarks || rawLandmarks.length < 21) {
-      this.extractorState = createInitialExtractorState();
+    if (allLandmarks.length === 0) {
+      this.extractorStates.clear();
       this.onFrame(createEmptyGestureFrame(nowMs));
       return;
     }
 
-    const landmarks: Point3D[] = rawLandmarks.map((pt) => ({
-      x: pt.x,
-      y: pt.y,
-      z: pt.z ?? 0,
-    }));
+    const activeKeys = new Set<string>();
+    const extractedHands: GestureFrame[] = [];
 
-    const handedness = extractResultHandedness(result);
-    const { frame, nextState } = extractGestureFeatures(
-      landmarks,
-      this.extractorState,
-      nowMs,
-      handedness
+    for (let i = 0; i < allLandmarks.length; i += 1) {
+      const rawLandmarks = allLandmarks[i];
+      if (!rawLandmarks || rawLandmarks.length < 21) continue;
+
+      const landmarks: Point3D[] = rawLandmarks.map((pt) => ({
+        x: pt.x,
+        y: pt.y,
+        z: pt.z ?? 0,
+      }));
+
+      const handedness = extractResultHandednessAt(result, i);
+      const baseKey = handedness !== 'Unknown' ? handedness : `slot-${i}`;
+      const stateKey = activeKeys.has(baseKey) ? `${baseKey}-${i}` : baseKey;
+      activeKeys.add(stateKey);
+
+      const prevState = this.extractorStates.get(stateKey) ?? createInitialExtractorState();
+      const { frame, nextState } = extractGestureFeatures(
+        landmarks,
+        prevState,
+        nowMs,
+        handedness
+      );
+      this.extractorStates.set(stateKey, nextState);
+      extractedHands.push(frame);
+    }
+
+    // Prune tracking state for hands that left the frame.
+    for (const key of this.extractorStates.keys()) {
+      if (!activeKeys.has(key)) {
+        this.extractorStates.delete(key);
+      }
+    }
+
+    if (extractedHands.length === 0) {
+      this.onFrame(createEmptyGestureFrame(nowMs));
+      return;
+    }
+
+    // Prefer a currently pinching hand as primary, otherwise keep index 0.
+    const primaryIdx = Math.max(
+      0,
+      extractedHands.findIndex((hand) => hand.triggerActive)
     );
+    const primaryHand = extractedHands[primaryIdx];
+    const secondaryHands = extractedHands.filter((_, idx) => idx !== primaryIdx);
 
-    this.extractorState = nextState;
-    this.onFrame(frame);
+    this.onFrame(
+      secondaryHands.length > 0
+        ? { ...primaryHand, secondaryHands }
+        : primaryHand
+    );
   }
 }

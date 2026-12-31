@@ -9,8 +9,24 @@ import type {
   ScaleName
 } from './shared/contracts';
 import { CanvasOverlay } from './ui/canvasOverlay';
+import { GestureHudController } from './ui/gestureHud';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
 import { HandTracker } from './vision/handTracker';
+
+const PRESETS: Array<{ id: InstrumentPreset; label: string }> = [
+  { id: 'warm-pad', label: 'Warm Pad' },
+  { id: 'electric-piano', label: 'Electric Piano' },
+  { id: 'plucked-harp', label: 'Plucked Harp' },
+  { id: 'bass-lead', label: 'Bass Lead' }
+];
+
+const SCALES: Array<{ id: ScaleName; label: string }> = [
+  { id: 'minor-pentatonic', label: 'Minor Pent.' },
+  { id: 'major-pentatonic', label: 'Major Pent.' },
+  { id: 'major', label: 'Major' },
+  { id: 'dorian', label: 'Dorian' },
+  { id: 'chromatic', label: 'Chromatic' }
+];
 
 const FINGER_NAMES: Record<GestureFrame['activeFingerIndex'], string> = {
   0: 'Pinch Ready',
@@ -39,10 +55,11 @@ function formatErrorMessage(err: unknown): string {
   if (typeof err === 'string' && err.trim().length > 0) {
     return err;
   }
-  return 'Camera access unavailable. You can still play using the Touch / Mouse Pad.';
+  return 'Camera unavailable. Use the Touch Pad to play.';
 }
 
 function initStudio(): void {
+  const stageViewportEl = getRequiredElement<HTMLElement>('stage-viewport');
   const videoEl = getRequiredElement<HTMLVideoElement>('camera-video');
   const canvasEl = getRequiredElement<HTMLCanvasElement>('gesture-canvas');
   const stagePlaceholderEl = getRequiredElement<HTMLDivElement>('stage-placeholder');
@@ -53,6 +70,21 @@ function initStudio(): void {
   const toggleBtnEl = getRequiredElement<HTMLButtonElement>('toggle-studio-btn');
   const toggleLabelEl = getRequiredElement<HTMLSpanElement>('toggle-studio-label');
   const flipBtnEl = getRequiredElement<HTMLButtonElement>('flip-camera-btn');
+  const fullscreenBtnEl = getRequiredElement<HTMLButtonElement>('fullscreen-btn');
+  const fullscreenLabelEl = getRequiredElement<HTMLSpanElement>('fullscreen-label');
+  const padDrawerBtnEl = getRequiredElement<HTMLButtonElement>('pad-drawer-btn');
+  const closePadDrawerBtnEl = getRequiredElement<HTMLButtonElement>('close-pad-drawer-btn');
+  const touchPadDrawerEl = getRequiredElement<HTMLElement>('touch-pad-drawer');
+
+  // On-Screen Gesture-Controllable Setting Tiles
+  const tilePresetEl = getRequiredElement<HTMLButtonElement>('tile-preset');
+  const tilePresetValEl = getRequiredElement<HTMLSpanElement>('tile-preset-value');
+  const tileScaleEl = getRequiredElement<HTMLButtonElement>('tile-scale');
+  const tileScaleValEl = getRequiredElement<HTMLSpanElement>('tile-scale-value');
+  const tilePitchModeEl = getRequiredElement<HTMLButtonElement>('tile-pitch-mode');
+  const tilePitchModeValEl = getRequiredElement<HTMLSpanElement>('tile-pitch-mode-value');
+  const tilePulseEl = getRequiredElement<HTMLButtonElement>('tile-pulse');
+  const tilePulseValEl = getRequiredElement<HTMLSpanElement>('tile-pulse-value');
 
   const noteBadgeEl = getRequiredElement<HTMLDivElement>('note-badge');
   const noteLabelEl = getRequiredElement<HTMLSpanElement>('note-label');
@@ -68,18 +100,21 @@ function initStudio(): void {
   const hudToneValueEl = getRequiredElement<HTMLSpanElement>('hud-tone-value');
   const hudToneBarEl = getRequiredElement<HTMLDivElement>('hud-tone-bar');
 
-  const presetSelectEl = getRequiredElement<HTMLSelectElement>('preset-select');
-  const scaleSelectEl = getRequiredElement<HTMLSelectElement>('scale-select');
-  const facingSelectEl = getRequiredElement<HTMLSelectElement>('facing-select');
-  const arpToggleEl = getRequiredElement<HTMLInputElement>('arp-toggle');
-  const pitchModeBtns = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[data-pitch-mode]')
-  );
-
   const touchPadEl = getRequiredElement<HTMLDivElement>('touch-pad');
   const touchPadCanvasEl = getRequiredElement<HTMLCanvasElement>('touch-pad-canvas');
 
-  const synth = new SynthEngine();
+  const synth = new SynthEngine({
+    preset: 'warm-pad',
+    scale: 'minor-pentatonic',
+    pitchMode: 'quantized',
+    arpeggioPulse: true
+  });
+
+  let presetIndex = 0;
+  let scaleIndex = 0;
+  let pitchMode: PitchMode = 'quantized';
+  let pulseEnabled = true;
+
   let facingMode: CameraFacingMode = 'user';
   let isCameraRunning = false;
   let isToggling = false;
@@ -91,10 +126,54 @@ function initStudio(): void {
     active: false
   };
 
+  function cyclePreset(): void {
+    presetIndex = (presetIndex + 1) % PRESETS.length;
+    const next = PRESETS[presetIndex];
+    synth.setConfig({ preset: next.id });
+    tilePresetValEl.textContent = next.label;
+  }
+
+  function cycleScale(): void {
+    scaleIndex = (scaleIndex + 1) % SCALES.length;
+    const next = SCALES[scaleIndex];
+    synth.setConfig({ scale: next.id });
+    tileScaleValEl.textContent = next.label;
+  }
+
+  function togglePitchMode(): void {
+    pitchMode = pitchMode === 'quantized' ? 'glide' : 'quantized';
+    synth.setConfig({ pitchMode });
+    tilePitchModeValEl.textContent = pitchMode === 'quantized' ? 'Quantized' : 'Glide';
+  }
+
+  function togglePulse(): void {
+    pulseEnabled = !pulseEnabled;
+    synth.setConfig({ arpeggioPulse: pulseEnabled });
+    tilePulseValEl.textContent = pulseEnabled ? 'Pulse On' : 'Pulse Off';
+    tilePulseEl.classList.toggle('is-on', pulseEnabled);
+  }
+
+  tilePresetEl.addEventListener('click', cyclePreset);
+  tileScaleEl.addEventListener('click', cycleScale);
+  tilePitchModeEl.addEventListener('click', togglePitchMode);
+  tilePulseEl.addEventListener('click', togglePulse);
+
   const overlay = new CanvasOverlay({
     canvas: canvasEl,
     video: videoEl,
     mirrored: facingMode === 'user'
+  });
+
+  const gestureHud = new GestureHudController({
+    stageElement: stageViewportEl,
+    videoElement: videoEl,
+    mirrored: facingMode === 'user',
+    tiles: [
+      { id: 'tile-preset', element: tilePresetEl, onActivate: cyclePreset },
+      { id: 'tile-scale', element: tileScaleEl, onActivate: cycleScale },
+      { id: 'tile-pitch-mode', element: tilePitchModeEl, onActivate: togglePitchMode },
+      { id: 'tile-pulse', element: tilePulseEl, onActivate: togglePulse }
+    ]
   });
 
   function setStatus(
@@ -115,10 +194,45 @@ function initStudio(): void {
     stageErrorEl.textContent = message;
   }
 
+  function setPadDrawerOpen(open: boolean): void {
+    touchPadDrawerEl.hidden = !open;
+    padDrawerBtnEl.classList.toggle('is-active', open);
+    padDrawerBtnEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  padDrawerBtnEl.addEventListener('click', () => {
+    setPadDrawerOpen(touchPadDrawerEl.hidden);
+  });
+  closePadDrawerBtnEl.addEventListener('click', () => {
+    setPadDrawerOpen(false);
+  });
+
+  function syncFullscreenButton(): void {
+    const isFs = Boolean(document.fullscreenElement);
+    fullscreenBtnEl.setAttribute('aria-pressed', isFs ? 'true' : 'false');
+    fullscreenBtnEl.classList.toggle('is-active', isFs);
+    fullscreenLabelEl.textContent = isFs ? 'Exit Full' : 'Fullscreen';
+  }
+
+  fullscreenBtnEl.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if fullscreen API is restricted in embedded webviews
+    }
+    syncFullscreenButton();
+  });
+  document.addEventListener('fullscreenchange', syncFullscreenButton);
+
   function applyMirroring(mode: CameraFacingMode): void {
     const mirrored = mode === 'user';
     videoEl.classList.toggle('is-mirrored', mirrored);
     overlay.setMirrored(mirrored);
+    gestureHud.setMirrored(mirrored);
   }
 
   function updateHud(
@@ -151,23 +265,64 @@ function initStudio(): void {
   function syncUiFromFrame(frame: GestureFrame): void {
     latestFrame = frame;
 
+    const hudResult = gestureHud.update(frame, performance.now());
+
+    // Mute accidental note triggers while pointing/selecting an on-screen setting tile.
+    const audioFrame: GestureFrame = hudResult.isHoveringControls
+      ? {
+          ...frame,
+          triggerActive: false,
+          secondaryHands: frame.secondaryHands?.map((h) => ({
+            ...h,
+            triggerActive: false
+          }))
+        }
+      : frame;
+
     if (!latestTouchState.active) {
-      synth.updateFromGesture(frame);
+      synth.updateFromGesture(audioFrame);
     }
 
     const audioStatus = synth.getStatus();
-    overlay.render(frame, audioStatus, { showHudBars: true });
+    overlay.render(frame, audioStatus, {
+      showHudBars: false,
+      airPointers: hudResult.pointers
+    });
 
     if (frame.isPresent) {
+      const extraHands = frame.secondaryHands ?? [];
+      const totalHands = 1 + extraHands.length;
+      const anyTrigger =
+        !hudResult.isHoveringControls &&
+        (frame.triggerActive || extraHands.some((h) => h.triggerActive));
+
       handednessPillEl.hidden = false;
-      handednessLabelEl.textContent = `${frame.handedness} Hand`;
+      handednessLabelEl.textContent =
+        totalHands > 1
+          ? `${totalHands} Hands (${[frame.handedness, ...extraHands.map((h) => h.handedness)].join(' + ')})`
+          : `${frame.handedness} Hand`;
+
       setStatus(
-        frame.triggerActive ? 'live' : 'ready',
-        frame.triggerActive ? 'Playing Gesture' : 'Hand Tracked'
+        anyTrigger ? 'live' : 'ready',
+        hudResult.isHoveringControls
+          ? 'Selecting Setting'
+          : anyTrigger
+            ? 'Playing Gesture'
+            : totalHands > 1
+              ? '2 Hands Tracked'
+              : 'Hand Tracked'
       );
-      const fingerText = frame.triggerActive
-        ? FINGER_NAMES[frame.activeFingerIndex]
-        : 'Open Hand';
+
+      const fingerText = hudResult.isHoveringControls
+        ? 'Air-Touch HUD'
+        : frame.triggerActive
+          ? extraHands.some((h) => h.triggerActive)
+            ? `${FINGER_NAMES[frame.activeFingerIndex]} + 2nd`
+            : FINGER_NAMES[frame.activeFingerIndex]
+          : totalHands > 1
+            ? 'Open Hands'
+            : 'Open Hand';
+
       updateHud(
         audioStatus,
         frame.pitchNorm,
@@ -178,8 +333,8 @@ function initStudio(): void {
     } else {
       handednessPillEl.hidden = true;
       if (!latestTouchState.active) {
-        setStatus('ready', isCameraRunning ? 'Scanning Hand' : 'Standby');
-        updateHud(audioStatus, 0, 0, 0.35, 'Show Hand');
+        setStatus('ready', isCameraRunning ? 'Scanning Hands' : 'Standby');
+        updateHud(audioStatus, 0, 0, 0.35, 'Show Hands');
       }
     }
   }
@@ -189,6 +344,7 @@ function initStudio(): void {
     onFrame: syncUiFromFrame,
     onError: (err) => {
       showStageError(formatErrorMessage(err));
+      setPadDrawerOpen(true);
       setStatus('error', 'Camera Error');
     }
   });
@@ -209,7 +365,7 @@ function initStudio(): void {
       );
       const audioStatus = synth.getStatus();
       if (state.active) {
-        setStatus('manual', 'Manual Touch Pad');
+        setStatus('manual', 'Touch Pad');
         updateHud(
           audioStatus,
           state.pitchNorm,
@@ -218,7 +374,10 @@ function initStudio(): void {
           'Touch Pad'
         );
       } else if (!isCameraRunning) {
-        setStatus(audioStatus.isAudioReady ? 'ready' : 'idle', audioStatus.isAudioReady ? 'Audio Ready' : 'Standby');
+        setStatus(
+          audioStatus.isAudioReady ? 'ready' : 'idle',
+          audioStatus.isAudioReady ? 'Audio Ready' : 'Standby'
+        );
         updateHud(audioStatus, state.pitchNorm, 0, state.toneNorm, 'Pad Released');
       }
     }
@@ -240,17 +399,18 @@ function initStudio(): void {
       stagePlaceholderEl.classList.add('is-hidden');
       toggleBtnEl.classList.add('is-active');
       toggleBtnEl.setAttribute('aria-pressed', 'true');
-      toggleLabelEl.textContent = 'Stop Camera + Audio';
-      setStatus('ready', 'Scanning Hand');
+      toggleLabelEl.textContent = 'Stop';
+      setStatus('ready', 'Scanning Hands');
     } catch (err) {
       isCameraRunning = false;
       stagePlaceholderEl.classList.remove('is-hidden');
       toggleBtnEl.classList.remove('is-active');
       toggleBtnEl.setAttribute('aria-pressed', 'false');
-      toggleLabelEl.textContent = 'Start Camera + Audio';
+      toggleLabelEl.textContent = 'Start';
       showStageError(
-        `${formatErrorMessage(err)} Audio is ready — use the Touch / Mouse Play Pad below.`
+        `${formatErrorMessage(err)} Audio is ready — use the Touch Pad.`
       );
+      setPadDrawerOpen(true);
       setStatus('error', 'Camera Unavailable');
     } finally {
       toggleBtnEl.disabled = false;
@@ -261,6 +421,7 @@ function initStudio(): void {
   function stopStudio(): void {
     tracker.stop();
     synth.releaseAll();
+    gestureHud.reset();
     overlay.clear();
 
     isCameraRunning = false;
@@ -269,19 +430,29 @@ function initStudio(): void {
     stagePlaceholderEl.classList.remove('is-hidden');
     toggleBtnEl.classList.remove('is-active');
     toggleBtnEl.setAttribute('aria-pressed', 'false');
-    toggleLabelEl.textContent = 'Start Camera + Audio';
+    toggleLabelEl.textContent = 'Start';
 
     const status = synth.getStatus();
-    setStatus(status.isAudioReady ? 'ready' : 'idle', status.isAudioReady ? 'Audio Ready' : 'Standby');
+    setStatus(
+      status.isAudioReady ? 'ready' : 'idle',
+      status.isAudioReady ? 'Audio Ready' : 'Standby'
+    );
     updateHud(status, 0, 0, 0.35, 'Pinch Ready');
   }
 
-  async function setCameraFacingMode(nextMode: CameraFacingMode): Promise<void> {
-    if (facingMode === nextMode) return;
-    facingMode = nextMode;
-    facingSelectEl.value = nextMode;
-    applyMirroring(nextMode);
+  toggleBtnEl.addEventListener('click', () => {
+    if (isCameraRunning) {
+      stopStudio();
+    } else {
+      void startStudio();
+    }
+  });
 
+  flipBtnEl.addEventListener('click', async () => {
+    const nextMode: CameraFacingMode =
+      facingMode === 'user' ? 'environment' : 'user';
+    facingMode = nextMode;
+    applyMirroring(nextMode);
     if (isCameraRunning) {
       flipBtnEl.disabled = true;
       try {
@@ -293,63 +464,10 @@ function initStudio(): void {
         flipBtnEl.disabled = false;
       }
     }
-  }
-
-  // Header Controls
-  toggleBtnEl.addEventListener('click', () => {
-    if (isCameraRunning) {
-      stopStudio();
-    } else {
-      void startStudio();
-    }
   });
 
-  flipBtnEl.addEventListener('click', () => {
-    const nextMode: CameraFacingMode =
-      facingMode === 'user' ? 'environment' : 'user';
-    void setCameraFacingMode(nextMode);
-  });
-
-  facingSelectEl.addEventListener('change', () => {
-    const selected = facingSelectEl.value as CameraFacingMode;
-    void setCameraFacingMode(selected);
-  });
-
-  // Synth Rack Controls
-  presetSelectEl.addEventListener('change', () => {
-    synth.setConfig({ preset: presetSelectEl.value as InstrumentPreset });
-  });
-
-  scaleSelectEl.addEventListener('change', () => {
-    synth.setConfig({ scale: scaleSelectEl.value as ScaleName });
-  });
-
-  arpToggleEl.addEventListener('change', () => {
-    synth.setConfig({ arpeggioPulse: arpToggleEl.checked });
-  });
-
-  for (const btn of pitchModeBtns) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.pitchMode as PitchMode;
-      synth.setConfig({ pitchMode: mode });
-      for (const other of pitchModeBtns) {
-        const active = other === btn;
-        other.classList.toggle('is-active', active);
-        other.setAttribute('aria-checked', active ? 'true' : 'false');
-      }
-    });
-  }
-
-  // Initial Config Sync
-  synth.setConfig({
-    preset: presetSelectEl.value as InstrumentPreset,
-    scale: scaleSelectEl.value as ScaleName,
-    pitchMode: 'quantized',
-    arpeggioPulse: arpToggleEl.checked
-  });
   updateHud(synth.getStatus(), 0, 0, 0.35, 'Pinch Ready');
 
-  // Keep canvas overlay responsive even when only TouchPad is playing
   let hudRafId: number | null = null;
   const syncLoop = () => {
     if (latestTouchState.active && !isCameraRunning) {
@@ -362,13 +480,12 @@ function initStudio(): void {
         'Touch Pad'
       );
     } else if (isCameraRunning && latestFrame && !latestFrame.isPresent) {
-      overlay.render(latestFrame, synth.getStatus(), { showHudBars: true });
+      overlay.render(latestFrame, synth.getStatus(), { showHudBars: false });
     }
     hudRafId = requestAnimationFrame(syncLoop);
   };
   hudRafId = requestAnimationFrame(syncLoop);
 
-  // Clean teardown
   const cleanup = () => {
     if (hudRafId !== null) {
       cancelAnimationFrame(hudRafId);
@@ -396,7 +513,7 @@ function registerServiceWorker(): void {
 
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Service worker registration is optional in unsupported contexts
+      // Optional in unsupported contexts
     });
   });
 }
