@@ -68,6 +68,16 @@
 
             <div class="header-actions">
               <button
+                id="guide-toggle-btn"
+                type="button"
+                class="btn btn-secondary"
+                aria-pressed="false"
+                title="Toggle Guided Learning Mode with Countdown"
+              >
+                <span id="guide-toggle-label">Guide: Off</span>
+              </button>
+
+              <button
                 id="cursor-toggle-btn"
                 type="button"
                 class="btn btn-secondary cursor-pill"
@@ -164,7 +174,32 @@
               <span class="air-tile-kicker">Camera</span>
               <span id="tile-flip-cam-value" class="air-tile-value">Front</span>
             </button>
+
+            <button
+              id="tile-music"
+              type="button"
+              class="air-tile"
+              aria-label="Cycle Background Music Track"
+            >
+              <span class="air-tile-kicker">BG Music</span>
+              <span id="tile-music-value" class="air-tile-value">Off</span>
+            </button>
           </nav>
+
+          <!-- Guided Learning Live Countdown Banner -->
+          <div id="guide-banner" class="guide-banner" hidden aria-live="polite">
+            <div class="guide-banner-main">
+              <span class="guide-pill">GUIDE</span>
+              <strong id="guide-target-text" class="guide-target-text">NEXT: Kick in 1.5s</strong>
+            </div>
+            <div class="guide-countdown-track" aria-hidden="true">
+              <div id="guide-countdown-bar" class="guide-countdown-bar"></div>
+            </div>
+            <div class="guide-stats">
+              <span id="guide-score-text">Score: 0</span>
+              <span id="guide-streak-text">Streak: 0</span>
+            </div>
+          </div>
         </div>
 
         <!-- Dynamic Physical Instrument Overlay (Drum Kit, Piano Keys, Harp Strings, Bass Frets, etc.) -->

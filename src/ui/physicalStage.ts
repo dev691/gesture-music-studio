@@ -11,6 +11,7 @@ import type {
   Point3D,
   ScaleName,
 } from '../shared/contracts';
+import type { GuidedHudState } from './guidedCoach';
 import type { HandZoneTrackerState, VrZoneRect } from './vrInstruments';
 
 export interface PhysicalElementDef {
@@ -277,6 +278,42 @@ export class PhysicalInstrumentStage {
     this.scale = scale;
     this.handStates.clear();
     this.renderInstrument();
+  }
+
+  public getElements(): readonly PhysicalElementDef[] {
+    return this.elements;
+  }
+
+  public applyGuidedState(guide: GuidedHudState): void {
+    for (const [id, el] of this.domNodes.entries()) {
+      const isTarget = guide.enabled && guide.targetElementId === id;
+      const isNext = guide.enabled && !isTarget && guide.nextElementId === id;
+
+      el.classList.toggle('is-guide-target', isTarget);
+      el.classList.toggle('is-guide-hit-window', isTarget && guide.isHitWindow);
+      el.classList.toggle('is-guide-next', isNext);
+
+      let badge = el.querySelector<HTMLSpanElement>('.phys-guide-badge');
+      if (isTarget) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'phys-guide-badge';
+          el.appendChild(badge);
+        }
+        badge.textContent =
+          guide.countdownSeconds <= 0.2 ? 'NOW!' : `${guide.countdownSeconds.toFixed(1)}s`;
+      } else if (isNext) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'phys-guide-badge is-next';
+          el.appendChild(badge);
+        }
+        badge.classList.add('is-next');
+        badge.textContent = 'NEXT';
+      } else if (badge) {
+        badge.remove();
+      }
+    }
   }
 
   public reset(): void {

@@ -1,4 +1,5 @@
 import './styles.css';
+import { BACKING_TRACKS, BackingTrackEngine } from './audio/backingTrack';
 import { SynthEngine } from './audio/synthEngine';
 import type {
   AudioStatus,
@@ -10,6 +11,7 @@ import type {
 } from './shared/contracts';
 import { CanvasOverlay } from './ui/canvasOverlay';
 import { GestureHudController } from './ui/gestureHud';
+import { GuidedCoach } from './ui/guidedCoach';
 import { PhysicalInstrumentStage } from './ui/physicalStage';
 import { SnapGestureDetector } from './ui/snapDetector';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
@@ -71,6 +73,13 @@ function initStudio(): void {
   const fullscreenLabelEl = getRequiredElement<HTMLSpanElement>('fullscreen-label');
   const cursorToggleBtnEl = getRequiredElement<HTMLButtonElement>('cursor-toggle-btn');
   const cursorToggleLabelEl = getRequiredElement<HTMLSpanElement>('cursor-toggle-label');
+  const guideToggleBtnEl = getRequiredElement<HTMLButtonElement>('guide-toggle-btn');
+  const guideToggleLabelEl = getRequiredElement<HTMLSpanElement>('guide-toggle-label');
+  const guideBannerEl = getRequiredElement<HTMLDivElement>('guide-banner');
+  const guideTargetTextEl = getRequiredElement<HTMLElement>('guide-target-text');
+  const guideCountdownBarEl = getRequiredElement<HTMLDivElement>('guide-countdown-bar');
+  const guideScoreTextEl = getRequiredElement<HTMLSpanElement>('guide-score-text');
+  const guideStreakTextEl = getRequiredElement<HTMLSpanElement>('guide-streak-text');
   const airControlsEl = getRequiredElement<HTMLElement>('air-controls');
   const padDrawerBtnEl = getRequiredElement<HTMLButtonElement>('pad-drawer-btn');
   const closePadDrawerBtnEl = getRequiredElement<HTMLButtonElement>('close-pad-drawer-btn');
@@ -87,6 +96,8 @@ function initStudio(): void {
   const tilePulseValEl = getRequiredElement<HTMLSpanElement>('tile-pulse-value');
   const tileFlipCamEl = getRequiredElement<HTMLButtonElement>('tile-flip-cam');
   const tileFlipCamValEl = getRequiredElement<HTMLSpanElement>('tile-flip-cam-value');
+  const tileMusicEl = getRequiredElement<HTMLButtonElement>('tile-music');
+  const tileMusicValEl = getRequiredElement<HTMLSpanElement>('tile-music-value');
 
   const noteBadgeEl = getRequiredElement<HTMLDivElement>('note-badge');
   const noteLabelEl = getRequiredElement<HTMLSpanElement>('note-label');
@@ -114,8 +125,12 @@ function initStudio(): void {
 
   let presetIndex = 0;
   let scaleIndex = 0;
+  let musicIndex = 0;
   let pitchMode: PitchMode = 'quantized';
   let pulseEnabled = false;
+
+  const backingTrack = new BackingTrackEngine();
+  const guidedCoach = new GuidedCoach();
 
   let facingMode: CameraFacingMode = 'user';
   let isCameraRunning = false;
@@ -176,6 +191,9 @@ function initStudio(): void {
     synth.setConfig({ preset: next.id });
     tilePresetValEl.textContent = next.label;
     physicalStage.setInstrument(next.id, SCALES[scaleIndex].id);
+    if (guidedCoach.isEnabled()) {
+      guidedCoach.setLesson(next.id, physicalStage.getElements());
+    }
   }
 
   function cycleScale(): void {
@@ -184,6 +202,35 @@ function initStudio(): void {
     synth.setConfig({ scale: next.id });
     tileScaleValEl.textContent = next.label;
     physicalStage.setInstrument(PRESETS[presetIndex].id, next.id);
+    if (guidedCoach.isEnabled()) {
+      guidedCoach.setLesson(PRESETS[presetIndex].id, physicalStage.getElements());
+    }
+  }
+
+  async function cycleMusic(): Promise<void> {
+    await tryUnlockAudio();
+    musicIndex = (musicIndex + 1) % BACKING_TRACKS.length;
+    const next = BACKING_TRACKS[musicIndex];
+    backingTrack.setTrack(next.id);
+    tileMusicValEl.textContent = next.label;
+    tileMusicEl.classList.toggle('is-on', next.id !== 'off');
+  }
+
+  function toggleGuidedMode(): void {
+    const nextEnabled = !guidedCoach.isEnabled();
+    guidedCoach.setEnabled(
+      nextEnabled,
+      PRESETS[presetIndex].id,
+      physicalStage.getElements(),
+      performance.now()
+    );
+    guideToggleBtnEl.classList.toggle('is-active', nextEnabled);
+    guideToggleBtnEl.setAttribute('aria-pressed', nextEnabled ? 'true' : 'false');
+    guideToggleLabelEl.textContent = nextEnabled ? 'Guide: On' : 'Guide: Off';
+    guideBannerEl.hidden = !nextEnabled;
+    if (!nextEnabled) {
+      physicalStage.applyGuidedState(guidedCoach.update());
+    }
   }
 
   function togglePitchMode(): void {
@@ -215,12 +262,16 @@ function initStudio(): void {
     }
   }
 
+  guideToggleBtnEl.addEventListener('click', toggleGuidedMode);
   tilePresetEl.addEventListener('dblclick', cyclePreset);
   tileScaleEl.addEventListener('dblclick', cycleScale);
   tilePitchModeEl.addEventListener('dblclick', togglePitchMode);
   tilePulseEl.addEventListener('dblclick', togglePulse);
   tileFlipCamEl.addEventListener('dblclick', () => {
     void flipCamera();
+  });
+  tileMusicEl.addEventListener('dblclick', () => {
+    void cycleMusic();
   });
 
   const overlay = new CanvasOverlay({
@@ -238,7 +289,8 @@ function initStudio(): void {
       { id: 'tile-scale', element: tileScaleEl, onActivate: cycleScale },
       { id: 'tile-pitch-mode', element: tilePitchModeEl, onActivate: togglePitchMode },
       { id: 'tile-pulse', element: tilePulseEl, onActivate: togglePulse },
-      { id: 'tile-flip-cam', element: tileFlipCamEl, onActivate: () => void flipCamera() }
+      { id: 'tile-flip-cam', element: tileFlipCamEl, onActivate: () => void flipCamera() },
+      { id: 'tile-music', element: tileMusicEl, onActivate: () => void cycleMusic() }
     ]
   });
 
@@ -251,6 +303,12 @@ function initStudio(): void {
     mirrored: facingMode === 'user',
     onManualTap: async (trigger) => {
       await tryUnlockAudio();
+      const tappedId =
+        physicalStage.getElements().find((el) => el.trigger.label === trigger.label)?.id ??
+        null;
+      if (tappedId) {
+        guidedCoach.recordStrikes([tappedId], performance.now());
+      }
       const status = synth.triggerPhysicalStrikes([trigger]);
       updateHud(status, 0.5, 0.45, 0.65, trigger.label);
     }
@@ -374,6 +432,13 @@ function initStudio(): void {
           const stageResult = physicalStage.update(frame, nowMs);
           hoveredCount = stageResult.hoveredIds.length;
           strikeCount = stageResult.strikes.length;
+
+          if (strikeCount > 0) {
+            guidedCoach.recordStrikes(
+              stageResult.strikes.map((s) => s.id),
+              nowMs
+            );
+          }
 
           const allHands = [frame, ...(frame.secondaryHands ?? [])].filter((h) => h.isPresent);
           const maxPace = allHands.length
@@ -574,6 +639,17 @@ function initStudio(): void {
 
   let hudRafId: number | null = null;
   const syncLoop = () => {
+    if (guidedCoach.isEnabled()) {
+      const guideState = guidedCoach.update(performance.now());
+      physicalStage.applyGuidedState(guideState);
+      guideTargetTextEl.textContent = guideState.isHitWindow
+        ? `STRIKE ${guideState.targetLabel}!`
+        : `NEXT: ${guideState.targetLabel} in ${guideState.countdownSeconds.toFixed(1)}s`;
+      guideCountdownBarEl.style.width = `${Math.round(guideState.progressNorm * 100)}%`;
+      guideScoreTextEl.textContent = `Score: ${guideState.score}`;
+      guideStreakTextEl.textContent = `Streak: ${guideState.streak}`;
+    }
+
     if (latestTouchState.active && !isCameraRunning) {
       const status = synth.getStatus();
       updateHud(
@@ -600,6 +676,7 @@ function initStudio(): void {
     tracker.dispose();
     touchPad.destroy();
     overlay.destroy();
+    backingTrack.dispose();
     synth.dispose();
   };
 

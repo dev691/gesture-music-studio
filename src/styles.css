@@ -278,7 +278,7 @@ button {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
-  width: min(680px, 100%);
+  width: min(760px, 100%);
   margin: 0 auto;
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
@@ -300,9 +300,9 @@ button {
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.35);
 }
 
-@media (min-width: 720px) {
+@media (min-width: 760px) {
   .air-controls {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 
@@ -651,6 +651,110 @@ button {
 
 .phys-pad.is-vr-struck .phys-pad-sub {
   color: #ecfdf5 !important;
+}
+
+/* Guided Learning Countdown Banner & Pad Cues */
+.guide-banner {
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 7px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(13, 20, 36, 0.88);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.guide-banner[hidden] {
+  display: none;
+}
+
+.guide-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.guide-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  background: rgba(250, 204, 21, 0.22);
+  color: #fde047;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+}
+
+.guide-target-text {
+  font-size: 0.86rem;
+  color: #fef9c3;
+}
+
+.guide-countdown-track {
+  flex: 1 1 110px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.guide-countdown-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #facc15, #10b981);
+  transition: width 0.06s linear;
+}
+
+.guide-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--accent-cyan);
+}
+
+.phys-pad.is-guide-target {
+  border-color: #facc15 !important;
+  box-shadow: 0 0 28px rgba(250, 204, 21, 0.55), inset 0 0 18px rgba(250, 204, 21, 0.22);
+}
+
+.phys-pad.is-guide-hit-window {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 36px rgba(52, 211, 153, 0.8), inset 0 0 24px rgba(52, 211, 153, 0.35);
+}
+
+.phys-pad.is-guide-next {
+  border-style: dashed;
+  border-color: rgba(34, 211, 238, 0.7);
+}
+
+.phys-guide-badge {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  background: #facc15;
+  color: #0f172a;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.phys-guide-badge.is-next {
+  background: rgba(34, 211, 238, 0.25);
+  color: #67e8f9;
+  border: 1px solid rgba(34, 211, 238, 0.5);
 }
 
 /* Standby & Error */
