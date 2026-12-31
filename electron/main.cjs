@@ -1,5 +1,8 @@
 const path = require('node:path');
-const { app, BrowserWindow, session, systemPreferences } = require('electron');
+const { pathToFileURL } = require('node:url');
+const { app, BrowserWindow, net, protocol, session, systemPreferences } = require('electron');
+
+const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 
 const ALLOWED_PERMISSIONS = new Set([
   'media',
@@ -8,13 +11,34 @@ const ALLOWED_PERMISSIONS = new Set([
   'fullscreen'
 ]);
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
+    }
+  }
+]);
+
 function isTrustedOrigin(originOrUrl) {
   if (!originOrUrl) return false;
-  return (
-    originOrUrl.startsWith('file://') ||
-    originOrUrl.startsWith('http://localhost:') ||
-    originOrUrl.startsWith('http://127.0.0.1:')
-  );
+  try {
+    const parsed = new URL(originOrUrl);
+    if (parsed.protocol === 'app:' && parsed.hostname === 'studio') return true;
+    if (parsed.protocol === 'file:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 async function ensureMacCameraPermission() {
@@ -29,7 +53,22 @@ async function ensureMacCameraPermission() {
   }
 }
 
-function configurePermissions() {
+function registerAppProtocol() {
+  protocol.handle('app', (request) => {
+    const reqUrl = new URL(request.url);
+    const relativePath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, '') || 'index.html';
+    const resolvedPath = path.resolve(DIST_DIR, relativePath);
+
+    // Guard against path traversal outside dist/
+    if (resolvedPath !== DIST_DIR && !resolvedPath.startsWith(`${DIST_DIR}${path.sep}`)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+
+    return net.fetch(pathToFileURL(resolvedPath).toString());
+  });
+}
+
+function configureSecurityAndPermissions() {
   const defaultSession = session.defaultSession;
 
   defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
@@ -44,6 +83,25 @@ function configurePermissions() {
       return;
     }
     callback(false);
+  });
+
+  defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const csp = [
+      "default-src 'self' app: data: blob:",
+      "script-src 'self' app: 'wasm-unsafe-eval'",
+      "style-src 'self' app: 'unsafe-inline'",
+      "worker-src 'self' app: blob:",
+      "connect-src 'self' app: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*",
+      "media-src 'self' app: mediastream: blob:",
+      "img-src 'self' app: data: blob:"
+    ].join('; ');
+
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [csp]
+      }
+    });
   });
 }
 
@@ -73,10 +131,10 @@ function createMainWindow() {
   });
 
   const devUrl = process.env.ELECTRON_START_URL;
-  if (devUrl) {
+  if (devUrl && isTrustedOrigin(devUrl)) {
     mainWindow.loadURL(devUrl);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    mainWindow.loadURL('app://studio/index.html');
   }
 
   return mainWindow;
@@ -85,7 +143,8 @@ function createMainWindow() {
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 app.whenReady().then(async () => {
-  configurePermissions();
+  registerAppProtocol();
+  configureSecurityAndPermissions();
   await ensureMacCameraPermission();
   createMainWindow();
 

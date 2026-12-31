@@ -1,10 +1,12 @@
-const CACHE_NAME = 'gesture-music-studio-v1';
+const CACHE_VERSION = '__BUILD_VERSION__';
+const CACHE_NAME = `gesture-music-studio-${CACHE_VERSION}`;
 
 const APP_SHELL_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './icon.svg'
+  './icon.svg',
+  .../*__VITE_PRECACHE_ASSETS__*/[]
 ];
 
 // Local MediaPipe WASM and model assets bundled in public/mediapipe/
@@ -23,9 +25,13 @@ self.addEventListener('install', (event) => {
     (async () => {
       const cache = await caches.open(CACHE_NAME);
       await Promise.allSettled(
-        APP_SHELL_URLS.map((url) => cache.add(url))
+        APP_SHELL_URLS.map(async (url) => {
+          const response = await fetch(url, { cache: 'no-cache' });
+          if (response.ok) {
+            await cache.put(url, response);
+          }
+        })
       );
-      // Precache any local MediaPipe WASM/model files that exist without failing install
       await Promise.allSettled(
         OPTIONAL_OFFLINE_ASSETS.map(async (url) => {
           const response = await fetch(url, { cache: 'no-cache' });
@@ -61,6 +67,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   const isNavigation = request.mode === 'navigate';
+  const isImmutableAsset =
+    url.pathname.includes('/assets/') ||
+    url.pathname.includes('/mediapipe/') ||
+    /\.(?:wasm|task)$/i.test(url.pathname);
   const isStaticAsset = /\.(?:js|css|wasm|task|svg|png|jpg|jpeg|webp|webmanifest|json)$/i.test(
     url.pathname
   );
@@ -84,13 +94,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (isStaticAsset) {
+  if (isImmutableAsset) {
     event.respondWith(
       (async () => {
         const cached = await caches.match(request);
-        if (cached) {
-          return cached;
-        }
+        if (cached) return cached;
         try {
           const networkResponse = await fetch(request);
           if (networkResponse && networkResponse.ok) {
@@ -99,6 +107,25 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         } catch {
+          return Response.error();
+        }
+      })()
+    );
+    return;
+  }
+
+  if (isStaticAsset) {
+    event.respondWith(
+      (async () => {
+        try {
+          const networkResponse = await fetch(request);
+          if (networkResponse && networkResponse.ok) {
+            const cache = await caches.open(CACHE_NAME);
+            cache.put(request, networkResponse.clone());
+          }
+          return networkResponse;
+        } catch {
+          const cached = await caches.match(request);
           return cached || Response.error();
         }
       })()
