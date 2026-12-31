@@ -23,7 +23,6 @@ import {
   type DrumPiece,
 } from './scales';
 
-const RAMP_TIME_SEC = 0.05;
 const REVERB_WET_MIN = 0.12;
 const REVERB_WET_MAX = 0.48;
 const ARP_RATIO_PATTERN = [1, 1.5, 2, 1.5] as const;
@@ -86,6 +85,7 @@ export class SynthEngine {
   private djLoopTimer: Tone.Loop | null = null;
   private laserSynth: Tone.Synth | null = null;
   private voiceNextTime = new Map<string, number>();
+  private lastExpressionRampMs = 0;
 
   private currentNoteLabel = 'C4';
   private currentFrequencyHz = 261.6255653005986;
@@ -146,7 +146,11 @@ export class SynthEngine {
     const clamped = Math.max(0, Math.min(100, Math.round(percent)));
     this.masterVolumeNorm = clamped / 100;
     if (this.masterGain) {
-      this.masterGain.gain.rampTo(this.masterVolumeNorm, RAMP_TIME_SEC);
+      try {
+        this.masterGain.gain.setTargetAtTime(this.masterVolumeNorm, Tone.now(), 0.03);
+      } catch {
+        // Ignore concurrent param overlap
+      }
     }
     return clamped;
   }
@@ -259,10 +263,7 @@ export class SynthEngine {
       return this.getStatus();
     }
 
-    const reverbWet = REVERB_WET_MIN + combinedToneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
-    this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
-    this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
-    Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
+    this.applyExpressionSafely(combinedToneNorm, cutoffHz, bpm);
     this.applyTimbreModulation(combinedToneNorm, cutoffHz);
 
     if (allHands.length === 0 || triggeringHands.length === 0) {
@@ -345,12 +346,7 @@ export class SynthEngine {
     this.currentBpm = bpm;
     this.currentCutoffHz = cutoffHz;
 
-    if (this.isAudioReady && !this.disposed && this.masterFilter && this.reverb) {
-      const reverbWet = REVERB_WET_MIN + toneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
-      this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
-      this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
-      Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
-    }
+    this.applyExpressionSafely(toneNorm, cutoffHz, bpm);
 
     if (strikes.length === 0) {
       return this.getStatus();
@@ -423,12 +419,7 @@ export class SynthEngine {
     this.currentBpm = bpm;
     this.currentCutoffHz = cutoffHz;
 
-    if (this.isAudioReady && !this.disposed && this.masterFilter && this.reverb) {
-      const reverbWet = REVERB_WET_MIN + toneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
-      this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
-      this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
-      Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
-    }
+    this.applyExpressionSafely(toneNorm, cutoffHz, bpm);
 
     if (hits.length === 0) {
       return this.getStatus();
@@ -1054,10 +1045,7 @@ export class SynthEngine {
       return this.getStatus();
     }
 
-    const reverbWet = 0.06 + toneNorm * 0.24;
-    this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
-    this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
-    Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
+    this.applyExpressionSafely(toneNorm, cutoffHz, bpm);
 
     if (allHands.length === 0 || triggeringHands.length === 0) {
       if (this.isPlaying) {
@@ -1132,16 +1120,41 @@ export class SynthEngine {
     }
   }
 
+  private applyExpressionSafely(toneNorm: number, cutoffHz: number, bpm: number): void {
+    if (!this.isAudioReady || this.disposed || !this.masterFilter || !this.reverb) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastExpressionRampMs < 45) {
+      return;
+    }
+    this.lastExpressionRampMs = nowMs;
+    const reverbWet = REVERB_WET_MIN + clamp01(toneNorm) * (REVERB_WET_MAX - REVERB_WET_MIN);
+    try {
+      const now = Tone.now();
+      this.masterFilter.frequency.setTargetAtTime(cutoffHz, now, 0.03);
+      this.reverb.wet.setTargetAtTime(reverbWet, now, 0.03);
+      Tone.getTransport().bpm.setValueAtTime(bpm, now);
+    } catch {
+      // Guard against concurrent Tone Param timeline collisions
+    }
+  }
+
   private applyTimbreModulation(toneNorm: number, cutoffHz: number): void {
     const pair = this.getActivePair();
     if (!pair) {
       return;
     }
 
-    if (this.config.preset === 'bass-lead' && pair.glide instanceof Tone.MonoSynth) {
-      pair.glide.filter.frequency.rampTo(Math.max(180, cutoffHz * 0.85), RAMP_TIME_SEC);
-    } else if (this.config.preset === 'electric-piano' && pair.glide instanceof Tone.FMSynth) {
-      pair.glide.modulationIndex.factor.rampTo(3 + toneNorm * 9, RAMP_TIME_SEC);
+    try {
+      const now = Tone.now();
+      if (this.config.preset === 'bass-lead' && pair.glide instanceof Tone.MonoSynth) {
+        pair.glide.filter.frequency.setTargetAtTime(Math.max(180, cutoffHz * 0.85), now, 0.03);
+      } else if (this.config.preset === 'electric-piano' && pair.glide instanceof Tone.FMSynth) {
+        pair.glide.modulationIndex.factor.setTargetAtTime(3 + toneNorm * 9, now, 0.03);
+      }
+    } catch {
+      // Guard against concurrent Tone Param timeline collisions
     }
   }
 
@@ -1206,7 +1219,11 @@ export class SynthEngine {
       pair.glide.triggerAttack(frequencyHz, now, this.currentVelocity);
       this.isGlideVoiceActive = true;
     } else {
-      pair.glide.frequency.rampTo(frequencyHz, RAMP_TIME_SEC);
+      try {
+        pair.glide.frequency.setTargetAtTime(frequencyHz, now, 0.02);
+      } catch {
+        // Guard against glide Param timeline collision
+      }
     }
   }
 

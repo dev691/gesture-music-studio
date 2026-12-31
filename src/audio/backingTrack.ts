@@ -66,7 +66,11 @@ export class BackingTrackEngine {
   public setVolume(volumeNorm: number): void {
     this.volumeNorm = Math.max(0, Math.min(1, volumeNorm));
     if (this.masterGain) {
-      this.masterGain.gain.rampTo(0.32 * this.volumeNorm, 0.05);
+      try {
+        this.masterGain.gain.setTargetAtTime(0.32 * this.volumeNorm, Tone.now(), 0.03);
+      } catch {
+        // Ignore concurrent param overlap
+      }
     }
   }
 
@@ -83,7 +87,11 @@ export class BackingTrackEngine {
     const meta = BACKING_TRACKS.find((t) => t.id === trackId);
     if (meta) {
       this.currentBpm = meta.bpm;
-      Tone.getTransport().bpm.rampTo(meta.bpm, 0.15);
+      try {
+        Tone.getTransport().bpm.setValueAtTime(meta.bpm, Tone.now());
+      } catch {
+        // Ignore concurrent param overlap
+      }
     }
     this.start();
   }
