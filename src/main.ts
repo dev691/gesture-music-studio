@@ -1,3 +1,6 @@
+/**
+ * Nishant's Project #01 — Gesture Music Studio
+ */
 import './styles.css';
 import { BACKING_TRACKS, BackingTrackEngine } from './audio/backingTrack';
 import { SynthEngine } from './audio/synthEngine';
@@ -10,9 +13,9 @@ import type {
   ScaleName
 } from './shared/contracts';
 import { CanvasOverlay } from './ui/canvasOverlay';
-import { GestureHudController } from './ui/gestureHud';
 import { GuidedCoach } from './ui/guidedCoach';
 import { PhysicalInstrumentStage } from './ui/physicalStage';
+import { RadialMenuController } from './ui/radialMenu';
 import { SnapGestureDetector } from './ui/snapDetector';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
 import { HandTracker } from './vision/handTracker';
@@ -80,24 +83,18 @@ function initStudio(): void {
   const guideCountdownBarEl = getRequiredElement<HTMLDivElement>('guide-countdown-bar');
   const guideScoreTextEl = getRequiredElement<HTMLSpanElement>('guide-score-text');
   const guideStreakTextEl = getRequiredElement<HTMLSpanElement>('guide-streak-text');
-  const airControlsEl = getRequiredElement<HTMLElement>('air-controls');
+
+  const volDownBtnEl = getRequiredElement<HTMLButtonElement>('vol-down-btn');
+  const volUpBtnEl = getRequiredElement<HTMLButtonElement>('vol-up-btn');
+  const volValueLabelEl = getRequiredElement<HTMLSpanElement>('vol-value-label');
+
+  const radialMenuEl = getRequiredElement<HTMLElement>('radial-menu');
+  const radialRingEl = getRequiredElement<HTMLElement>('radial-ring');
+  const radialCloseBtnEl = getRequiredElement<HTMLButtonElement>('radial-close-btn');
+
   const padDrawerBtnEl = getRequiredElement<HTMLButtonElement>('pad-drawer-btn');
   const closePadDrawerBtnEl = getRequiredElement<HTMLButtonElement>('close-pad-drawer-btn');
   const touchPadDrawerEl = getRequiredElement<HTMLElement>('touch-pad-drawer');
-
-  // Gesture-Controllable Top Setting Tiles
-  const tilePresetEl = getRequiredElement<HTMLButtonElement>('tile-preset');
-  const tilePresetValEl = getRequiredElement<HTMLSpanElement>('tile-preset-value');
-  const tileScaleEl = getRequiredElement<HTMLButtonElement>('tile-scale');
-  const tileScaleValEl = getRequiredElement<HTMLSpanElement>('tile-scale-value');
-  const tilePitchModeEl = getRequiredElement<HTMLButtonElement>('tile-pitch-mode');
-  const tilePitchModeValEl = getRequiredElement<HTMLSpanElement>('tile-pitch-mode-value');
-  const tilePulseEl = getRequiredElement<HTMLButtonElement>('tile-pulse');
-  const tilePulseValEl = getRequiredElement<HTMLSpanElement>('tile-pulse-value');
-  const tileFlipCamEl = getRequiredElement<HTMLButtonElement>('tile-flip-cam');
-  const tileFlipCamValEl = getRequiredElement<HTMLSpanElement>('tile-flip-cam-value');
-  const tileMusicEl = getRequiredElement<HTMLButtonElement>('tile-music');
-  const tileMusicValEl = getRequiredElement<HTMLSpanElement>('tile-music-value');
 
   const noteBadgeEl = getRequiredElement<HTMLDivElement>('note-badge');
   const noteLabelEl = getRequiredElement<HTMLSpanElement>('note-label');
@@ -122,20 +119,21 @@ function initStudio(): void {
     pitchMode: 'quantized',
     arpeggioPulse: false
   });
+  const backingTrack = new BackingTrackEngine();
+  const guidedCoach = new GuidedCoach();
+  const snapDetector = new SnapGestureDetector();
 
   let presetIndex = 0;
   let scaleIndex = 0;
   let musicIndex = 0;
   let pitchMode: PitchMode = 'quantized';
   let pulseEnabled = false;
-
-  const backingTrack = new BackingTrackEngine();
-  const guidedCoach = new GuidedCoach();
+  let volumePercent = 80;
 
   let facingMode: CameraFacingMode = 'user';
   let isCameraRunning = false;
   let isToggling = false;
-  let cursorEnabled = false;
+  let menuOpen = false;
   let latestFrame: GestureFrame | null = null;
   let vrPulseTimeoutId: number | null = null;
   let latestTouchState: TouchPadState = {
@@ -158,28 +156,46 @@ function initStudio(): void {
     refreshAudioUnlockBanner();
   }
 
-  const snapDetector = new SnapGestureDetector();
+  function applyVolume(nextPercent: number): void {
+    volumePercent = synth.setVolumePercent(nextPercent);
+    backingTrack.setVolume(volumePercent / 100);
+    volValueLabelEl.textContent = `${volumePercent}%`;
+    radialMenu.setItemValue('rad-vol-up', `Vol + (${volumePercent}%)`);
+    radialMenu.setItemValue('rad-vol-down', `Vol − (${volumePercent}%)`);
+  }
 
-  function setCursorEnabled(next: boolean): void {
-    cursorEnabled = next;
-    gestureHud.setCursorEnabled(next);
+  volUpBtnEl.addEventListener('click', () => {
+    void tryUnlockAudio();
+    applyVolume(volumePercent + 10);
+  });
+  volDownBtnEl.addEventListener('click', () => {
+    void tryUnlockAudio();
+    applyVolume(volumePercent - 10);
+  });
+
+  function setMenuOpen(next: boolean): void {
+    menuOpen = next;
+    radialMenu.setOpen(next);
+    physicalStageEl.classList.toggle('is-menu-locked', next);
     cursorToggleBtnEl.classList.toggle('is-active', next);
     cursorToggleBtnEl.setAttribute('aria-pressed', next ? 'true' : 'false');
-    cursorToggleLabelEl.textContent = next
-      ? 'Cursor: ON (Snap Off)'
-      : 'Cursor: Resting (Snap)';
-    airControlsEl.classList.toggle('is-rested', !next);
-    airControlsEl.classList.toggle('is-cursor-active', next);
+    cursorToggleLabelEl.textContent = next ? 'Menu: OPEN (Snap)' : 'Menu: Snap';
+    if (next) {
+      synth.releaseAll();
+    }
   }
 
   cursorToggleBtnEl.addEventListener('click', () => {
-    setCursorEnabled(!cursorEnabled);
+    setMenuOpen(!menuOpen);
   });
 
   const handleGlobalGestureUnlock = (event?: Event) => {
     void tryUnlockAudio();
-    if (event instanceof KeyboardEvent && (event.key === 'c' || event.key === 'C')) {
-      setCursorEnabled(!cursorEnabled);
+    if (
+      event instanceof KeyboardEvent &&
+      (event.key === 'c' || event.key === 'C' || event.key === 'm' || event.key === 'M')
+    ) {
+      setMenuOpen(!menuOpen);
     }
   };
   window.addEventListener('pointerdown', handleGlobalGestureUnlock, { passive: true });
@@ -189,7 +205,7 @@ function initStudio(): void {
     presetIndex = (presetIndex + 1) % PRESETS.length;
     const next = PRESETS[presetIndex];
     synth.setConfig({ preset: next.id });
-    tilePresetValEl.textContent = next.label;
+    radialMenu.setItemValue('rad-preset', next.label);
     physicalStage.setInstrument(next.id, SCALES[scaleIndex].id);
     if (guidedCoach.isEnabled()) {
       guidedCoach.setLesson(next.id, physicalStage.getElements());
@@ -200,11 +216,23 @@ function initStudio(): void {
     scaleIndex = (scaleIndex + 1) % SCALES.length;
     const next = SCALES[scaleIndex];
     synth.setConfig({ scale: next.id });
-    tileScaleValEl.textContent = next.label;
+    radialMenu.setItemValue('rad-scale', next.label);
     physicalStage.setInstrument(PRESETS[presetIndex].id, next.id);
     if (guidedCoach.isEnabled()) {
       guidedCoach.setLesson(PRESETS[presetIndex].id, physicalStage.getElements());
     }
+  }
+
+  function togglePitchMode(): void {
+    pitchMode = pitchMode === 'quantized' ? 'glide' : 'quantized';
+    synth.setConfig({ pitchMode });
+    radialMenu.setItemValue('rad-pitch', pitchMode === 'quantized' ? 'Quantized' : 'Glide');
+  }
+
+  function togglePulse(): void {
+    pulseEnabled = !pulseEnabled;
+    synth.setConfig({ arpeggioPulse: pulseEnabled });
+    radialMenu.setItemValue('rad-pulse', pulseEnabled ? 'Pulse On' : 'Pulse Off');
   }
 
   async function cycleMusic(): Promise<void> {
@@ -212,8 +240,7 @@ function initStudio(): void {
     musicIndex = (musicIndex + 1) % BACKING_TRACKS.length;
     const next = BACKING_TRACKS[musicIndex];
     backingTrack.setTrack(next.id);
-    tileMusicValEl.textContent = next.label;
-    tileMusicEl.classList.toggle('is-on', next.id !== 'off');
+    radialMenu.setItemValue('rad-music', next.label);
   }
 
   function toggleGuidedMode(): void {
@@ -228,29 +255,17 @@ function initStudio(): void {
     guideToggleBtnEl.setAttribute('aria-pressed', nextEnabled ? 'true' : 'false');
     guideToggleLabelEl.textContent = nextEnabled ? 'Guide: On' : 'Guide: Off';
     guideBannerEl.hidden = !nextEnabled;
+    radialMenu.setItemValue('rad-guide', nextEnabled ? 'On' : 'Off');
     if (!nextEnabled) {
       physicalStage.applyGuidedState(guidedCoach.update());
     }
-  }
-
-  function togglePitchMode(): void {
-    pitchMode = pitchMode === 'quantized' ? 'glide' : 'quantized';
-    synth.setConfig({ pitchMode });
-    tilePitchModeValEl.textContent = pitchMode === 'quantized' ? 'Quantized' : 'Glide';
-  }
-
-  function togglePulse(): void {
-    pulseEnabled = !pulseEnabled;
-    synth.setConfig({ arpeggioPulse: pulseEnabled });
-    tilePulseValEl.textContent = pulseEnabled ? 'Pulse On' : 'Pulse Off';
-    tilePulseEl.classList.toggle('is-on', pulseEnabled);
   }
 
   async function flipCamera(): Promise<void> {
     const nextMode: CameraFacingMode =
       facingMode === 'user' ? 'environment' : 'user';
     facingMode = nextMode;
-    tileFlipCamValEl.textContent = nextMode === 'user' ? 'Front' : 'Rear';
+    radialMenu.setItemValue('rad-cam', nextMode === 'user' ? 'Front' : 'Rear');
     applyMirroring(nextMode);
     if (isCameraRunning) {
       try {
@@ -263,16 +278,6 @@ function initStudio(): void {
   }
 
   guideToggleBtnEl.addEventListener('click', toggleGuidedMode);
-  tilePresetEl.addEventListener('dblclick', cyclePreset);
-  tileScaleEl.addEventListener('dblclick', cycleScale);
-  tilePitchModeEl.addEventListener('dblclick', togglePitchMode);
-  tilePulseEl.addEventListener('dblclick', togglePulse);
-  tileFlipCamEl.addEventListener('dblclick', () => {
-    void flipCamera();
-  });
-  tileMusicEl.addEventListener('dblclick', () => {
-    void cycleMusic();
-  });
 
   const overlay = new CanvasOverlay({
     canvas: canvasEl,
@@ -280,17 +285,24 @@ function initStudio(): void {
     mirrored: facingMode === 'user'
   });
 
-  const gestureHud = new GestureHudController({
+  const radialMenu = new RadialMenuController({
     stageElement: stageViewportEl,
     videoElement: videoEl,
+    rootEl: radialMenuEl,
+    ringEl: radialRingEl,
+    centerBtnEl: radialCloseBtnEl,
     mirrored: facingMode === 'user',
-    tiles: [
-      { id: 'tile-preset', element: tilePresetEl, onActivate: cyclePreset },
-      { id: 'tile-scale', element: tileScaleEl, onActivate: cycleScale },
-      { id: 'tile-pitch-mode', element: tilePitchModeEl, onActivate: togglePitchMode },
-      { id: 'tile-pulse', element: tilePulseEl, onActivate: togglePulse },
-      { id: 'tile-flip-cam', element: tileFlipCamEl, onActivate: () => void flipCamera() },
-      { id: 'tile-music', element: tileMusicEl, onActivate: () => void cycleMusic() }
+    onCloseRequest: () => setMenuOpen(false),
+    items: [
+      { id: 'rad-preset', kicker: 'Instrument', value: 'Drum + Jazz', onActivate: cyclePreset },
+      { id: 'rad-vol-up', kicker: 'Sound', value: 'Vol + (80%)', onActivate: () => applyVolume(volumePercent + 10) },
+      { id: 'rad-scale', kicker: 'Scale', value: 'Jazz Dorian', onActivate: cycleScale },
+      { id: 'rad-music', kicker: 'BG Music', value: 'Off', onActivate: () => void cycleMusic() },
+      { id: 'rad-guide', kicker: 'Guide', value: 'Off', onActivate: toggleGuidedMode },
+      { id: 'rad-pitch', kicker: 'Pitch', value: 'Quantized', onActivate: togglePitchMode },
+      { id: 'rad-vol-down', kicker: 'Sound', value: 'Vol − (80%)', onActivate: () => applyVolume(volumePercent - 10) },
+      { id: 'rad-pulse', kicker: 'Pace Pulse', value: 'Pulse Off', onActivate: togglePulse },
+      { id: 'rad-cam', kicker: 'Camera', value: 'Front', onActivate: () => void flipCamera() }
     ]
   });
 
@@ -302,6 +314,7 @@ function initStudio(): void {
     scale: SCALES[scaleIndex].id,
     mirrored: facingMode === 'user',
     onManualTap: async (trigger) => {
+      if (menuOpen) return;
       await tryUnlockAudio();
       const tappedId =
         physicalStage.getElements().find((el) => el.trigger.label === trigger.label)?.id ??
@@ -381,7 +394,7 @@ function initStudio(): void {
     const mirrored = mode === 'user';
     videoEl.classList.toggle('is-mirrored', mirrored);
     overlay.setMirrored(mirrored);
-    gestureHud.setMirrored(mirrored);
+    radialMenu.setMirrored(mirrored);
     physicalStage.setMirrored(mirrored);
   }
 
@@ -419,62 +432,62 @@ function initStudio(): void {
 
       const nowMs = performance.now();
       if (snapDetector.update(frame, nowMs)) {
-        setCursorEnabled(!cursorEnabled);
+        setMenuOpen(!menuOpen);
       }
-
-      const hudResult = gestureHud.update(frame, nowMs);
 
       let hoveredCount = 0;
       let strikeCount = 0;
+      let radialPointer = null;
 
-      if (!latestTouchState.active) {
-        if (!hudResult.isHoveringControls) {
-          const stageResult = physicalStage.update(frame, nowMs);
-          hoveredCount = stageResult.hoveredIds.length;
-          strikeCount = stageResult.strikes.length;
+      if (menuOpen) {
+        // Strict Menu Mode: only radial options can be selected; instruments are completely silent
+        physicalStage.update(null, nowMs);
+        const radialResult = radialMenu.update(frame, nowMs);
+        radialPointer = radialResult.pointer;
+      } else if (!latestTouchState.active) {
+        const stageResult = physicalStage.update(frame, nowMs);
+        hoveredCount = stageResult.hoveredIds.length;
+        strikeCount = stageResult.strikes.length;
 
-          if (strikeCount > 0) {
-            guidedCoach.recordStrikes(
-              stageResult.strikes.map((s) => s.id),
-              nowMs
-            );
-          }
-
-          const allHands = [frame, ...(frame.secondaryHands ?? [])].filter((h) => h.isPresent);
-          const maxPace = allHands.length
-            ? Math.max(...allHands.map((h) => clamp01(h.paceNorm)))
-            : frame.paceNorm;
-          const avgTone = allHands.length
-            ? allHands.reduce((acc, h) => acc + clamp01(h.toneNorm), 0) / allHands.length
-            : frame.toneNorm;
-
-          synth.triggerPhysicalStrikes(
-            stageResult.strikes.map((s) => s.trigger),
-            { paceNorm: maxPace, toneNorm: avgTone }
+        if (strikeCount > 0) {
+          guidedCoach.recordStrikes(
+            stageResult.strikes.map((s) => s.id),
+            nowMs
           );
+        }
 
-          if (strikeCount > 0) {
-            if (vrPulseTimeoutId !== null) window.clearTimeout(vrPulseTimeoutId);
-            vrPulseTimeoutId = window.setTimeout(() => {
-              synth.releaseAll();
-            }, 240);
-          }
-        } else {
-          physicalStage.update(null, nowMs);
+        const allHands = [frame, ...(frame.secondaryHands ?? [])].filter((h) => h.isPresent);
+        const maxPace = allHands.length
+          ? Math.max(...allHands.map((h) => clamp01(h.paceNorm)))
+          : frame.paceNorm;
+        const avgTone = allHands.length
+          ? allHands.reduce((acc, h) => acc + clamp01(h.toneNorm), 0) / allHands.length
+          : frame.toneNorm;
+
+        synth.triggerPhysicalStrikes(
+          stageResult.strikes.map((s) => s.trigger),
+          { paceNorm: maxPace, toneNorm: avgTone }
+        );
+
+        if (strikeCount > 0) {
+          if (vrPulseTimeoutId !== null) window.clearTimeout(vrPulseTimeoutId);
+          vrPulseTimeoutId = window.setTimeout(() => {
+            synth.releaseAll();
+          }, 240);
         }
       }
 
       const audioStatus = synth.getStatus();
       overlay.render(frame, audioStatus, {
         showHudBars: false,
-        showCursor: cursorEnabled,
-        airPointers: hudResult.pointers
+        showCursor: false,
+        radialPointer
       });
 
       if (frame.isPresent) {
         const extraHands = frame.secondaryHands ?? [];
         const totalHands = 1 + extraHands.length;
-        const anyTrigger = !hudResult.isHoveringControls && strikeCount > 0;
+        const anyTrigger = !menuOpen && strikeCount > 0;
 
         handednessPillEl.hidden = false;
         handednessLabelEl.textContent =
@@ -484,8 +497,8 @@ function initStudio(): void {
 
         setStatus(
           anyTrigger ? 'live' : 'ready',
-          hudResult.isHoveringControls
-            ? 'Selecting Setting'
+          menuOpen
+            ? 'Radial Menu (Slide & Pinch)'
             : strikeCount > 0
               ? 'Playing Instrument'
               : totalHands > 1
@@ -493,13 +506,13 @@ function initStudio(): void {
                 : 'Hand Tracked'
         );
 
-        const fingerText = hudResult.isHoveringControls
-          ? 'Air-Touch HUD'
+        const fingerText = menuOpen
+          ? 'Menu Mode (Muted)'
           : strikeCount > 0
             ? audioStatus.currentNoteLabel
             : hoveredCount > 0
               ? 'Over Key/Pad'
-              : 'Strike Instrument';
+              : '10-Finger Play';
 
         updateHud(
           audioStatus,
@@ -511,8 +524,17 @@ function initStudio(): void {
       } else {
         handednessPillEl.hidden = true;
         if (!latestTouchState.active) {
-          setStatus('ready', isCameraRunning ? 'Scanning Hands' : 'Standby');
-          updateHud(audioStatus, 0, 0, 0.35, 'Show Hands');
+          setStatus(
+            'ready',
+            menuOpen ? 'Radial Menu Open' : isCameraRunning ? 'Scanning Hands' : 'Standby'
+          );
+          updateHud(
+            audioStatus,
+            0,
+            0,
+            0.35,
+            menuOpen ? 'Menu Mode' : 'Show Hands'
+          );
         }
       }
     } catch (err) {
@@ -536,6 +558,7 @@ function initStudio(): void {
       await tryUnlockAudio();
     },
     onChange: (state) => {
+      if (menuOpen) return;
       latestTouchState = state;
       synth.triggerManualNote(
         state.pitchNorm,
@@ -602,9 +625,8 @@ function initStudio(): void {
   function stopStudio(): void {
     tracker.stop();
     synth.releaseAll();
-    gestureHud.reset();
     snapDetector.reset();
-    setCursorEnabled(false);
+    setMenuOpen(false);
     physicalStage.reset();
     overlay.clear();
 
@@ -621,7 +643,7 @@ function initStudio(): void {
       status.isAudioReady ? 'ready' : 'idle',
       status.isAudioReady ? 'Audio Ready' : 'Standby'
     );
-    updateHud(status, 0, 0, 0.35, 'Strike Ready');
+    updateHud(status, 0, 0, 0.35, '10-Finger Ready');
   }
 
   toggleBtnEl.addEventListener('click', () => {
@@ -632,7 +654,14 @@ function initStudio(): void {
     }
   });
 
-  updateHud(synth.getStatus(), 0, 0, 0.35, 'Strike Ready');
+  // Expose togglePitchMode cleanly if used via keyboard shortcut P
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'p' || e.key === 'P') {
+      togglePitchMode();
+    }
+  });
+
+  updateHud(synth.getStatus(), 0, 0, 0.35, '10-Finger Ready');
 
   // Auto-initialize full-screen physical instrument stage, audio, and 2-hand camera tracking on launch
   void startStudio();

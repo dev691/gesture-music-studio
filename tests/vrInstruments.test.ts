@@ -4,6 +4,7 @@ import {
   evaluateDoublePinchActivation,
 } from '../src/ui/gestureHud';
 import { buildPhysicalElements } from '../src/ui/physicalStage';
+import { pickRadialSliceIndex } from '../src/ui/radialMenu';
 import {
   evaluateHandZoneStrike,
   findZoneAtPoint,
@@ -112,5 +113,14 @@ describe('vrInstruments hit detection', () => {
     );
     expect(lateSecond.activated).toBe(false);
     expect(lateSecond.progress).toBe(0.5);
+  });
+
+  it('maps radial wheel coordinates cleanly to center hub or clockwise slices', () => {
+    expect(pickRadialSliceIndex(0, 0, 8, 42, 220)).toBe('center');
+    expect(pickRadialSliceIndex(0, -120, 8, 42, 220)).toBe(0); // 12 o'clock
+    expect(pickRadialSliceIndex(120, 0, 8, 42, 220)).toBe(2); // 3 o'clock
+    expect(pickRadialSliceIndex(0, 120, 8, 42, 220)).toBe(4); // 6 o'clock
+    expect(pickRadialSliceIndex(-120, 0, 8, 42, 220)).toBe(6); // 9 o'clock
+    expect(pickRadialSliceIndex(300, 0, 8, 42, 220)).toBeNull(); // outside wheel
   });
 });

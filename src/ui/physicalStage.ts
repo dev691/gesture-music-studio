@@ -340,69 +340,78 @@ export class PhysicalInstrumentStage {
       (h) => h.isPresent && h.landmarks.length >= 21,
     );
 
+    const FINGERTIPS = [4, 8, 12, 16, 20] as const;
     const hoveredSet = new Set<string>();
+    const struckThisFrame = new Set<string>();
     const strikes: PhysicalStrikeEvent[] = [];
-    const activeHandKeys = new Set<string>();
+    const activeFingerKeys = new Set<string>();
 
     hands.forEach((hand, idx) => {
-      const tip = hand.landmarks[8] ?? hand.landmarks[12];
-      if (!tip) return;
+      const handBaseKey = hand.handedness !== 'Unknown' ? hand.handedness : `hand-${idx}`;
 
-      const key = hand.handedness !== 'Unknown' ? `${hand.handedness}-${idx}` : `hand-${idx}`;
-      activeHandKeys.add(key);
+      for (const tipIdx of FINGERTIPS) {
+        const tip = hand.landmarks[tipIdx];
+        if (!tip) continue;
 
-      const local = this.projectToStage(tip, stageRect.width, stageRect.height);
-      const clientX = stageRect.left + local.x;
-      const clientY = stageRect.top + local.y;
+        const key = `${handBaseKey}-tip-${tipIdx}`;
+        activeFingerKeys.add(key);
 
-      let hitEl: { def: PhysicalElementDef; rect: DOMRect } | null = null;
-      for (const item of measured) {
-        if (
-          clientX >= item.rect.left &&
-          clientX <= item.rect.right &&
-          clientY >= item.rect.top &&
-          clientY <= item.rect.bottom
-        ) {
-          hitEl = item;
-          break;
+        const local = this.projectToStage(tip, stageRect.width, stageRect.height);
+        const clientX = stageRect.left + local.x;
+        const clientY = stageRect.top + local.y;
+
+        let hitEl: { def: PhysicalElementDef; rect: DOMRect } | null = null;
+        for (const item of measured) {
+          if (
+            clientX >= item.rect.left &&
+            clientX <= item.rect.right &&
+            clientY >= item.rect.top &&
+            clientY <= item.rect.bottom
+          ) {
+            hitEl = item;
+            break;
+          }
         }
-      }
 
-      const prev: PhysicalHandState = this.handStates.get(key) ?? {
-        lastElementId: null,
-        lastClientY: clientY,
-        lastPinch: false,
-        lastStrikeById: {},
-      };
+        const prev: PhysicalHandState = this.handStates.get(key) ?? {
+          lastElementId: null,
+          lastClientY: clientY,
+          lastPinch: false,
+          lastStrikeById: {},
+        };
 
-      const hoveredId = hitEl ? hitEl.def.id : null;
-      const enteredNew = hoveredId !== null && hoveredId !== prev.lastElementId;
-      const risingPinch = hand.triggerActive && !prev.lastPinch;
-      const downwardStrike = clientY - prev.lastClientY >= DOWNWARD_STRIKE_PX;
+        const hoveredId = hitEl ? hitEl.def.id : null;
+        const enteredNew = hoveredId !== null && hoveredId !== prev.lastElementId;
+        const risingPinch = tipIdx === 8 && hand.triggerActive && !prev.lastPinch;
+        const downwardStrike = clientY - prev.lastClientY >= DOWNWARD_STRIKE_PX;
 
-      if (hitEl && hoveredId) {
-        hoveredSet.add(hoveredId);
-        const lastHitMs = prev.lastStrikeById[hoveredId] ?? -Infinity;
-        if (
-          nowMs - lastHitMs >= STRIKE_COOLDOWN_MS &&
-          (enteredNew || risingPinch || downwardStrike)
-        ) {
-          prev.lastStrikeById[hoveredId] = nowMs;
-          strikes.push({ id: hoveredId, trigger: hitEl.def.trigger });
-          this.flashElement(hoveredId);
+        if (hitEl && hoveredId) {
+          hoveredSet.add(hoveredId);
+          const lastHitMs = prev.lastStrikeById[hoveredId] ?? -Infinity;
+          if (
+            nowMs - lastHitMs >= STRIKE_COOLDOWN_MS &&
+            (enteredNew || risingPinch || downwardStrike)
+          ) {
+            prev.lastStrikeById[hoveredId] = nowMs;
+            if (!struckThisFrame.has(hoveredId)) {
+              struckThisFrame.add(hoveredId);
+              strikes.push({ id: hoveredId, trigger: hitEl.def.trigger });
+              this.flashElement(hoveredId);
+            }
+          }
         }
-      }
 
-      this.handStates.set(key, {
-        lastElementId: hoveredId,
-        lastClientY: clientY,
-        lastPinch: hand.triggerActive,
-        lastStrikeById: prev.lastStrikeById,
-      });
+        this.handStates.set(key, {
+          lastElementId: hoveredId,
+          lastClientY: clientY,
+          lastPinch: hand.triggerActive,
+          lastStrikeById: prev.lastStrikeById,
+        });
+      }
     });
 
     for (const key of this.handStates.keys()) {
-      if (!activeHandKeys.has(key)) {
+      if (!activeFingerKeys.has(key)) {
         this.handStates.delete(key);
       }
     }

@@ -27,7 +27,10 @@ const REVERB_WET_MIN = 0.12;
 const REVERB_WET_MAX = 0.48;
 const ARP_RATIO_PATTERN = [1, 1.5, 2, 1.5] as const;
 
-type PolyVoiceSynth = Tone.PolySynth<Tone.Synth> | Tone.PolySynth<Tone.FMSynth>;
+type PolyVoiceSynth =
+  | Tone.PolySynth<Tone.Synth>
+  | Tone.PolySynth<Tone.FMSynth>
+  | Tone.PolySynth<Tone.MonoSynth>;
 type GlideVoiceSynth = Tone.Synth | Tone.FMSynth | Tone.MonoSynth;
 
 interface PresetVoicePair {
@@ -36,10 +39,12 @@ interface PresetVoicePair {
 }
 
 interface DrumKitRig {
-  kick: Tone.MembraneSynth;
-  tom: Tone.MembraneSynth;
-  snare: Tone.NoiseSynth;
-  hihat: Tone.MetalSynth;
+  kick: [Tone.MembraneSynth, Tone.MembraneSynth];
+  tom: [Tone.MembraneSynth, Tone.MembraneSynth];
+  snare: [Tone.NoiseSynth, Tone.NoiseSynth];
+  hihat: [Tone.MetalSynth, Tone.MetalSynth];
+  crash: Tone.MetalSynth;
+  nextVoiceIdx: number;
 }
 
 const DEFAULT_CONFIG: SynthConfig = {
@@ -60,9 +65,11 @@ export class SynthEngine {
   private isPlaying = false;
   private disposed = false;
 
+  private masterGain: Tone.Gain | null = null;
   private masterFilter: Tone.Filter | null = null;
   private reverb: Tone.Reverb | null = null;
   private limiter: Tone.Limiter | null = null;
+  private masterVolumeNorm = 0.8;
   private voices: Record<'warm-pad' | 'electric-piano' | 'plucked-harp' | 'bass-lead', PresetVoicePair> | null = null;
   private drumKit: DrumKitRig | null = null;
   private arpLoop: Tone.Loop | null = null;
@@ -123,6 +130,19 @@ export class SynthEngine {
 
   public setArpeggioPulse(arpeggioPulse: boolean): void {
     this.setConfig({ arpeggioPulse });
+  }
+
+  public getVolumePercent(): number {
+    return Math.round(this.masterVolumeNorm * 100);
+  }
+
+  public setVolumePercent(percent: number): number {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    this.masterVolumeNorm = clamped / 100;
+    if (this.masterGain) {
+      this.masterGain.gain.rampTo(this.masterVolumeNorm, RAMP_TIME_SEC);
+    }
+    return clamped;
   }
 
   /**
@@ -324,14 +344,15 @@ export class SynthEngine {
     const canPlay =
       this.isAudioReady && !this.disposed && this.isContextRunning() && this.voices && this.drumKit;
 
-    for (const strike of strikes) {
+    for (let i = 0; i < strikes.length; i += 1) {
+      const strike = strikes[i];
+      // Micro-stagger simultaneous strikes by 2ms so Tone.js never rejects identical start times
+      const hitTime = now + i * 0.002;
       labels.push(strike.label);
       if (strike.kind === 'drum') {
         latestFreqHz = strike.pitchHz;
         if (canPlay) {
-          const piece: DrumPiece =
-            strike.piece === 'crash' || strike.piece === 'ride' ? 'hihat' : strike.piece;
-          this.triggerDrumHit(piece, strike.pitchHz, now, 0.9);
+          this.triggerDrumHit(strike.piece, strike.pitchHz, hitTime, 0.9);
         }
       } else {
         latestFreqHz = strike.frequencyHz;
@@ -339,9 +360,9 @@ export class SynthEngine {
           const pair = this.voices[strike.preset];
           const duration = strike.preset === 'warm-pad' ? '2n' : '4n';
           if (pair.poly instanceof Tone.MonoSynth) {
-            pair.poly.triggerAttackRelease(strike.notes[0] ?? 'C2', duration, now, 0.85);
+            pair.poly.triggerAttackRelease(strike.notes[0] ?? 'C2', duration, hitTime, 0.85);
           } else {
-            pair.poly.triggerAttackRelease(strike.notes, duration, now, 0.8);
+            pair.poly.triggerAttackRelease(strike.notes, duration, hitTime, 0.8);
           }
         }
       }
@@ -528,10 +549,11 @@ export class SynthEngine {
     }
 
     if (this.drumKit) {
-      this.drumKit.kick.dispose();
-      this.drumKit.tom.dispose();
-      this.drumKit.snare.dispose();
-      this.drumKit.hihat.dispose();
+      this.drumKit.kick.forEach((n) => n.dispose());
+      this.drumKit.tom.forEach((n) => n.dispose());
+      this.drumKit.snare.forEach((n) => n.dispose());
+      this.drumKit.hihat.forEach((n) => n.dispose());
+      this.drumKit.crash.dispose();
       this.drumKit = null;
     }
 
@@ -544,17 +566,21 @@ export class SynthEngine {
     this.limiter?.dispose();
     this.limiter = null;
 
+    this.masterGain?.dispose();
+    this.masterGain = null;
+
     this.isAudioReady = false;
     this.isPlaying = false;
     this.disposed = true;
   }
 
   private ensureAudioGraph(): void {
-    if (this.voices && this.masterFilter && this.reverb && this.limiter) {
+    if (this.voices && this.masterGain && this.masterFilter && this.reverb && this.limiter) {
       return;
     }
 
-    this.limiter = new Tone.Limiter(-2).connect(Tone.getDestination());
+    this.masterGain = new Tone.Gain(this.masterVolumeNorm).connect(Tone.getDestination());
+    this.limiter = new Tone.Limiter(-2).connect(this.masterGain);
     this.reverb = new Tone.Reverb({
       decay: 2.2,
       preDelay: 0.02,
@@ -569,7 +595,7 @@ export class SynthEngine {
 
     const warmPadPoly = new Tone.PolySynth({
       voice: Tone.Synth,
-      maxPolyphony: 8,
+      maxPolyphony: 12,
       options: {
         oscillator: {
           type: 'fatsawtooth',
@@ -604,7 +630,7 @@ export class SynthEngine {
 
     const electricPianoPoly = new Tone.PolySynth({
       voice: Tone.FMSynth,
-      maxPolyphony: 8,
+      maxPolyphony: 12,
       options: {
         harmonicity: 3.01,
         modulationIndex: 6,
@@ -649,7 +675,7 @@ export class SynthEngine {
 
     const pluckedHarpPoly = new Tone.PolySynth({
       voice: Tone.Synth,
-      maxPolyphony: 10,
+      maxPolyphony: 12,
       options: {
         oscillator: { type: 'triangle4' },
         envelope: {
@@ -674,7 +700,35 @@ export class SynthEngine {
     }).connect(this.masterFilter);
     pluckedHarpGlide.volume.value = -5;
 
-    const bassLeadMono = new Tone.MonoSynth({
+    const bassLeadPoly = new Tone.PolySynth({
+      voice: Tone.MonoSynth,
+      maxPolyphony: 8,
+      options: {
+        oscillator: { type: 'sawtooth' },
+        filter: {
+          Q: 2.5,
+          type: 'lowpass',
+          rolloff: -24,
+        },
+        envelope: {
+          attack: 0.015,
+          decay: 0.25,
+          sustain: 0.65,
+          release: 0.35,
+        },
+        filterEnvelope: {
+          attack: 0.01,
+          decay: 0.22,
+          sustain: 0.4,
+          release: 0.3,
+          baseFrequency: 180,
+          octaves: 3.2,
+        },
+      },
+    }).connect(this.masterFilter);
+    bassLeadPoly.volume.value = -7;
+
+    const bassLeadGlide = new Tone.MonoSynth({
       oscillator: { type: 'sawtooth' },
       filter: {
         Q: 2.5,
@@ -697,47 +751,75 @@ export class SynthEngine {
       },
       portamento: 0.04,
     }).connect(this.masterFilter);
-    bassLeadMono.volume.value = -7;
+    bassLeadGlide.volume.value = -7;
 
     this.voices = {
       'warm-pad': { poly: warmPadPoly, glide: warmPadGlide },
       'electric-piano': { poly: electricPianoPoly, glide: electricPianoGlide },
       'plucked-harp': { poly: pluckedHarpPoly, glide: pluckedHarpGlide },
-      'bass-lead': { poly: bassLeadMono, glide: bassLeadMono },
+      'bass-lead': { poly: bassLeadPoly, glide: bassLeadGlide },
     };
 
-    const kick = new Tone.MembraneSynth({
-      pitchDecay: 0.05,
-      octaves: 5,
-      oscillator: { type: 'sine' },
-      envelope: { attack: 0.002, decay: 0.35, sustain: 0.01, release: 0.25 },
-    }).connect(this.masterFilter);
-    kick.volume.value = -2;
+    const makeKick = () => {
+      const s = new Tone.MembraneSynth({
+        pitchDecay: 0.05,
+        octaves: 5,
+        oscillator: { type: 'sine' },
+        envelope: { attack: 0.002, decay: 0.35, sustain: 0.01, release: 0.25 },
+      }).connect(this.masterFilter!);
+      s.volume.value = -2;
+      return s;
+    };
 
-    const tom = new Tone.MembraneSynth({
-      pitchDecay: 0.04,
-      octaves: 3,
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.003, decay: 0.28, sustain: 0.02, release: 0.2 },
-    }).connect(this.masterFilter);
-    tom.volume.value = -4;
+    const makeTom = () => {
+      const s = new Tone.MembraneSynth({
+        pitchDecay: 0.04,
+        octaves: 3,
+        oscillator: { type: 'triangle' },
+        envelope: { attack: 0.003, decay: 0.28, sustain: 0.02, release: 0.2 },
+      }).connect(this.masterFilter!);
+      s.volume.value = -4;
+      return s;
+    };
 
-    const snare = new Tone.NoiseSynth({
-      noise: { type: 'white' },
-      envelope: { attack: 0.001, decay: 0.18, sustain: 0 },
-    }).connect(this.masterFilter);
-    snare.volume.value = -6;
+    const makeSnare = () => {
+      const s = new Tone.NoiseSynth({
+        noise: { type: 'white' },
+        envelope: { attack: 0.001, decay: 0.18, sustain: 0 },
+      }).connect(this.masterFilter!);
+      s.volume.value = -6;
+      return s;
+    };
 
-    const hihat = new Tone.MetalSynth({
-      envelope: { attack: 0.001, decay: 0.09, release: 0.04 },
-      harmonicity: 5.1,
-      modulationIndex: 32,
-      resonance: 3800,
-      octaves: 1.5,
-    }).connect(this.masterFilter);
-    hihat.volume.value = -10;
+    const makeHat = () => {
+      const s = new Tone.MetalSynth({
+        envelope: { attack: 0.001, decay: 0.09, release: 0.04 },
+        harmonicity: 5.1,
+        modulationIndex: 32,
+        resonance: 3800,
+        octaves: 1.5,
+      }).connect(this.masterFilter!);
+      s.volume.value = -10;
+      return s;
+    };
 
-    this.drumKit = { kick, tom, snare, hihat };
+    const crash = new Tone.MetalSynth({
+      envelope: { attack: 0.002, decay: 0.42, release: 0.2 },
+      harmonicity: 5.6,
+      modulationIndex: 38,
+      resonance: 4600,
+      octaves: 1.8,
+    }).connect(this.masterFilter!);
+    crash.volume.value = -9;
+
+    this.drumKit = {
+      kick: [makeKick(), makeKick()],
+      tom: [makeTom(), makeTom()],
+      snare: [makeSnare(), makeSnare()],
+      hihat: [makeHat(), makeHat()],
+      crash,
+      nextVoiceIdx: 0,
+    };
 
     this.arpLoop = new Tone.Loop((time) => {
       this.onArpTick(time);
@@ -820,9 +902,9 @@ export class SynthEngine {
     const signature = selections.map((s) => s.piece).join('+');
     if (signature !== this.lastDrumSignature) {
       const now = Tone.now();
-      for (const sel of selections) {
-        this.triggerDrumHit(sel.piece, sel.pitchHz, now, this.currentVelocity);
-      }
+      selections.forEach((sel, idx) => {
+        this.triggerDrumHit(sel.piece, sel.pitchHz, now + idx * 0.002, this.currentVelocity);
+      });
       this.lastDrumSignature = signature;
     }
 
@@ -831,24 +913,31 @@ export class SynthEngine {
   }
 
   private triggerDrumHit(
-    piece: DrumPiece,
+    piece: DrumPiece | 'crash' | 'ride',
     pitchHz: number,
     time: number,
     velocity: number,
   ): void {
     if (!this.drumKit) return;
+    const slot = this.drumKit.nextVoiceIdx % 2;
+    this.drumKit.nextVoiceIdx = (this.drumKit.nextVoiceIdx + 1) % 2;
+
     switch (piece) {
       case 'kick':
-        this.drumKit.kick.triggerAttackRelease(pitchHz, '8n', time, velocity);
+        this.drumKit.kick[slot].triggerAttackRelease(pitchHz, '8n', time, velocity);
         break;
       case 'tom':
-        this.drumKit.tom.triggerAttackRelease(pitchHz, '8n', time, velocity);
+        this.drumKit.tom[slot].triggerAttackRelease(pitchHz, '8n', time, velocity);
         break;
       case 'snare':
-        this.drumKit.snare.triggerAttackRelease('16n', time, velocity);
+        this.drumKit.snare[slot].triggerAttackRelease('16n', time, velocity);
         break;
       case 'hihat':
-        this.drumKit.hihat.triggerAttackRelease(pitchHz, '32n', time, velocity * 0.85);
+      case 'ride':
+        this.drumKit.hihat[slot].triggerAttackRelease(pitchHz, '32n', time, velocity * 0.85);
+        break;
+      case 'crash':
+        this.drumKit.crash.triggerAttackRelease(pitchHz, '8n', time, velocity * 0.85);
         break;
     }
   }

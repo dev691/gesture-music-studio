@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Nishant's Project #01 - Gesture Music Studio -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -9,7 +10,7 @@
     <meta name="theme-color" content="#0a0c12" />
     <meta
       name="description"
-      content="Zero-click full-screen VR hand-gesture musical studio with physical on-screen drums, piano keys, harp strings, and bass."
+      content="Nishant's Project #01 — Full-screen 10-finger VR hand-gesture musical studio with radial snap menu, guided learning, drums, piano, and harp."
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta
@@ -20,7 +21,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
-    <title>Gesture Music Studio</title>
+    <title>Gesture Music Studio — Nishant's Project #01</title>
   </head>
   <body>
     <div class="studio-shell">
@@ -35,10 +36,15 @@
         <canvas
           id="gesture-canvas"
           class="gesture-canvas"
-          aria-label="Hand tracking skeleton and strike reticle overlay"
+          aria-label="Hand tracking skeleton and radial menu cursor overlay"
         ></canvas>
 
-        <!-- Top Floating Header + Gesture-Only Setting Tiles -->
+        <!-- Non-Interactive Watermark (Never blocks clicks or selections) -->
+        <div class="studio-watermark" aria-hidden="true">
+          Nishant's Project · #01
+        </div>
+
+        <!-- Top Slim Floating Header -->
         <div class="hud-top-stack">
           <header class="studio-header">
             <div class="brand-group">
@@ -67,6 +73,26 @@
             </div>
 
             <div class="header-actions">
+              <div class="vol-stepper" aria-label="Master Volume">
+                <button
+                  id="vol-down-btn"
+                  type="button"
+                  class="btn btn-secondary btn-compact"
+                  aria-label="Decrease Sound Volume"
+                >
+                  Vol −
+                </button>
+                <span id="vol-value-label" class="vol-readout">80%</span>
+                <button
+                  id="vol-up-btn"
+                  type="button"
+                  class="btn btn-secondary btn-compact"
+                  aria-label="Increase Sound Volume"
+                >
+                  Vol +
+                </button>
+              </div>
+
               <button
                 id="guide-toggle-btn"
                 type="button"
@@ -82,9 +108,9 @@
                 type="button"
                 class="btn btn-secondary cursor-pill"
                 aria-pressed="false"
-                title="Snap fingers (or press C) to turn Menu Cursor ON/OFF"
+                title="Snap fingers (or press C) to open Radial Menu"
               >
-                <span id="cursor-toggle-label">Cursor: Resting (Snap)</span>
+                <span id="cursor-toggle-label">Menu: Snap</span>
               </button>
 
               <button
@@ -119,73 +145,6 @@
             </div>
           </header>
 
-          <!-- Gesture-Only On-Screen Setting Tiles (Hover + Double-Pinch 2x or Double-Click) -->
-          <nav
-            id="air-controls"
-            class="air-controls is-rested"
-            aria-label="Gesture-Controlled Settings (Snap to wake cursor, then double-pinch)"
-          >
-            <button
-              id="tile-preset"
-              type="button"
-              class="air-tile is-on"
-              aria-label="Cycle Physical Instrument"
-            >
-              <span class="air-tile-kicker">Instrument</span>
-              <span id="tile-preset-value" class="air-tile-value">Drum + Jazz</span>
-            </button>
-
-            <button
-              id="tile-scale"
-              type="button"
-              class="air-tile"
-              aria-label="Cycle Musical Scale"
-            >
-              <span class="air-tile-kicker">Scale</span>
-              <span id="tile-scale-value" class="air-tile-value">Jazz Dorian</span>
-            </button>
-
-            <button
-              id="tile-pitch-mode"
-              type="button"
-              class="air-tile"
-              aria-label="Toggle Pitch Mode"
-            >
-              <span class="air-tile-kicker">Pitch Mode</span>
-              <span id="tile-pitch-mode-value" class="air-tile-value">Quantized</span>
-            </button>
-
-            <button
-              id="tile-pulse"
-              type="button"
-              class="air-tile"
-              aria-label="Toggle Pace Pulse"
-            >
-              <span class="air-tile-kicker">Pace Pulse</span>
-              <span id="tile-pulse-value" class="air-tile-value">Pulse Off</span>
-            </button>
-
-            <button
-              id="tile-flip-cam"
-              type="button"
-              class="air-tile"
-              aria-label="Flip Front or Rear Camera"
-            >
-              <span class="air-tile-kicker">Camera</span>
-              <span id="tile-flip-cam-value" class="air-tile-value">Front</span>
-            </button>
-
-            <button
-              id="tile-music"
-              type="button"
-              class="air-tile"
-              aria-label="Cycle Background Music Track"
-            >
-              <span class="air-tile-kicker">BG Music</span>
-              <span id="tile-music-value" class="air-tile-value">Off</span>
-            </button>
-          </nav>
-
           <!-- Guided Learning Live Countdown Banner -->
           <div id="guide-banner" class="guide-banner" hidden aria-live="polite">
             <div class="guide-banner-main">
@@ -202,20 +161,40 @@
           </div>
         </div>
 
-        <!-- Dynamic Physical Instrument Overlay (Drum Kit, Piano Keys, Harp Strings, Bass Frets, etc.) -->
+        <!-- Circular Radial Menu (Opens on Finger Snap — music playback pauses while selecting options) -->
+        <section
+          id="radial-menu"
+          class="radial-menu"
+          aria-label="Radial Gesture Settings Menu"
+          hidden
+        >
+          <div class="radial-backdrop"></div>
+          <div id="radial-ring" class="radial-ring"></div>
+          <button
+            id="radial-close-btn"
+            type="button"
+            class="radial-center-hub"
+            aria-label="Close Radial Menu and Resume Playing"
+          >
+            <span class="radial-hub-title">MENU</span>
+            <span class="radial-hub-sub">Pinch / Snap to Play</span>
+          </button>
+        </section>
+
+        <!-- Dynamic Physical Instrument Overlay (10-Finger Playable!) -->
         <section
           id="physical-stage"
           class="physical-stage"
           aria-label="Physical On-Screen Instrument Interface"
         ></section>
 
-        <!-- Standby Card (Auto-hides immediately when camera starts) -->
+        <!-- Standby Card -->
         <div id="stage-placeholder" class="stage-placeholder">
           <div class="placeholder-card">
             <p class="placeholder-title">Initializing Camera &amp; Instruments...</p>
             <p class="placeholder-desc">
-              Strike any key, drumhead, or string on screen with your hand. Point
-              at top tiles to swap instruments hands-free.
+              Play with all 10 fingers across any drums, piano keys, or strings.
+              Snap your fingers anytime to open the circular settings wheel.
             </p>
           </div>
         </div>
@@ -273,7 +252,7 @@
               <span id="note-label" class="note-label">--</span>
               <span id="note-freq" class="note-freq">0 Hz</span>
               <span class="note-divider" aria-hidden="true">•</span>
-              <span id="finger-label" class="finger-label">Strike Ready</span>
+              <span id="finger-label" class="finger-label">10-Finger Ready</span>
             </div>
 
             <div id="handedness-pill" class="handedness-pill" hidden>
@@ -314,7 +293,7 @@
           </div>
 
           <p class="gesture-micro-guide">
-            Snap fingers to toggle Cursor ON/OFF • When Cursor ON: double-pinch top tiles • Strike instruments anytime
+            10-Finger Play Mode: strike any keys, drums, or strings simultaneously • Snap fingers for Circular Settings Wheel
           </p>
         </footer>
       </main>

@@ -44,6 +44,7 @@ const SYNTHWAVE_BASS = ['A1', 'A1', 'F1', 'F1', 'C2', 'C2', 'G1', 'G1'] as const
  */
 export class BackingTrackEngine {
   private trackId: BackingTrackId = 'off';
+  private volumeNorm = 0.8;
   private initialized = false;
   private disposed = false;
 
@@ -57,6 +58,13 @@ export class BackingTrackEngine {
 
   public getTrackId(): BackingTrackId {
     return this.trackId;
+  }
+
+  public setVolume(volumeNorm: number): void {
+    this.volumeNorm = Math.max(0, Math.min(1, volumeNorm));
+    if (this.masterGain) {
+      this.masterGain.gain.rampTo(0.32 * this.volumeNorm, 0.05);
+    }
   }
 
   public setTrack(trackId: BackingTrackId): void {
@@ -120,7 +128,7 @@ export class BackingTrackEngine {
   private ensureGraph(): void {
     if (this.initialized || this.disposed) return;
 
-    this.masterGain = new Tone.Gain(0.32).toDestination();
+    this.masterGain = new Tone.Gain(0.32 * this.volumeNorm).toDestination();
 
     this.chordsSynth = new Tone.PolySynth({
       voice: Tone.FMSynth,

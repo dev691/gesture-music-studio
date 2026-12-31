@@ -1,6 +1,7 @@
 import type { AudioStatus, GestureFrame, Point3D } from '../shared/contracts';
 import { HAND_CONNECTIONS } from '../vision/gestureExtractor';
 import type { AirPointerRenderState } from './gestureHud';
+import type { RadialPointerState } from './radialMenu';
 
 const FINGERTIP_INDICES = new Set([4, 8, 12, 16, 20]);
 const PINCH_TARGET_LANDMARKS: Record<1 | 2 | 3 | 4, number> = {
@@ -78,6 +79,7 @@ export class CanvasOverlay {
       showHudBars?: boolean;
       showCursor?: boolean;
       airPointers?: AirPointerRenderState[];
+      radialPointer?: RadialPointerState | null;
     }
   ): void {
     this.syncDimensions();
@@ -113,6 +115,10 @@ export class CanvasOverlay {
 
     if (options?.showCursor && options?.airPointers && options.airPointers.length > 0) {
       this.drawAirPointers(options.airPointers);
+    }
+
+    if (options?.radialPointer) {
+      this.drawRadialCursor(options.radialPointer);
     }
 
     if (options?.showHudBars ?? false) {
@@ -328,6 +334,24 @@ export class CanvasOverlay {
 
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawRadialCursor(pointer: RadialPointerState): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(pointer.x, pointer.y, 16, 0, Math.PI * 2);
+    ctx.strokeStyle = pointer.hoveredId ? '#22d3ee' : 'rgba(255, 255, 255, 0.7)';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur = 14;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(pointer.x, pointer.y, 5, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.restore();
