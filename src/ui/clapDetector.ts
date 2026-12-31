@@ -1,6 +1,6 @@
 import type { GestureFrame, Point3D } from '../shared/contracts';
 
-export interface DoubleClapState {
+export interface ClapMenuState {
   inContact: boolean;
   firstClapAtMs: number;
   cooldownUntilMs: number;
@@ -9,7 +9,7 @@ export interface DoubleClapState {
 export const CLAP_CONTACT_DISTANCE = 0.16;
 export const CLAP_RELEASE_DISTANCE = 0.24;
 export const DOUBLE_CLAP_WINDOW_MS = 1200;
-export const DOUBLE_CLAP_COOLDOWN_MS = 1000;
+export const CLAP_TRANSITION_COOLDOWN_MS = 850;
 
 /**
  * Computes normalized 2D screen distance between two hands' palm centers (#9 middle MCP).
@@ -25,62 +25,104 @@ export function computePalmDistance(
 }
 
 /**
- * Pure state machine detecting two deliberate hand claps (`dist <= 0.16` separated by `dist >= 0.24`)
- * within `DOUBLE_CLAP_WINDOW_MS` so normal instrument playing never accidentally opens the menu.
+ * Pure clap-based mode state machine:
+ * - While `menuOpen === false` (Playing Mode): requires **Double Clap (2x)** to open the menu & mute instruments.
+ * - While `menuOpen === true` (Menu Mode): a **Single Clap (1x)** closes the menu & re-activates instruments.
  */
-export function evaluateDoubleClap(
+export function evaluateClapModeToggle(
   palmDistance: number | null,
-  prevState: DoubleClapState | undefined,
+  menuOpen: boolean,
+  prevState: ClapMenuState | undefined,
   nowMs: number
-): { clappedTwice: boolean; firstClapArmed: boolean; nextState: DoubleClapState } {
-  const state: DoubleClapState = prevState ?? {
+): {
+  nextMenuOpen: boolean;
+  toggled: boolean;
+  firstClapArmed: boolean;
+  nextState: ClapMenuState;
+} {
+  const state: ClapMenuState = prevState ?? {
     inContact: false,
     firstClapAtMs: 0,
     cooldownUntilMs: 0
   };
 
-  if (palmDistance === null || nowMs < state.cooldownUntilMs) {
+  if (palmDistance === null) {
+    const armedValid =
+      !menuOpen && state.firstClapAtMs > 0 && nowMs - state.firstClapAtMs <= DOUBLE_CLAP_WINDOW_MS;
     return {
-      clappedTwice: false,
-      firstClapArmed: false,
+      nextMenuOpen: menuOpen,
+      toggled: false,
+      firstClapArmed: armedValid,
       nextState: {
         ...state,
         inContact: false,
+        firstClapAtMs: armedValid ? state.firstClapAtMs : 0
+      }
+    };
+  }
+
+  if (nowMs < state.cooldownUntilMs) {
+    return {
+      nextMenuOpen: menuOpen,
+      toggled: false,
+      firstClapArmed: false,
+      nextState: {
+        ...state,
+        inContact: palmDistance <= CLAP_CONTACT_DISTANCE,
         firstClapAtMs: 0
       }
     };
   }
 
   const armedValid =
-    state.firstClapAtMs > 0 && nowMs - state.firstClapAtMs <= DOUBLE_CLAP_WINDOW_MS;
+    !menuOpen && state.firstClapAtMs > 0 && nowMs - state.firstClapAtMs <= DOUBLE_CLAP_WINDOW_MS;
 
   if (!state.inContact && palmDistance <= CLAP_CONTACT_DISTANCE) {
-    if (armedValid) {
+    // Inside Menu Mode: a single clap exits back to musical instruments
+    if (menuOpen) {
       return {
-        clappedTwice: true,
+        nextMenuOpen: false,
+        toggled: true,
         firstClapArmed: false,
         nextState: {
           inContact: true,
           firstClapAtMs: 0,
-          cooldownUntilMs: nowMs + DOUBLE_CLAP_COOLDOWN_MS
+          cooldownUntilMs: nowMs + CLAP_TRANSITION_COOLDOWN_MS
         }
       };
     }
 
+    // Inside Playing Mode: second clap within window opens the Radial Menu
+    if (armedValid) {
+      return {
+        nextMenuOpen: true,
+        toggled: true,
+        firstClapArmed: false,
+        nextState: {
+          inContact: true,
+          firstClapAtMs: 0,
+          cooldownUntilMs: nowMs + CLAP_TRANSITION_COOLDOWN_MS
+        }
+      };
+    }
+
+    // First clap arms double-clap
     return {
-      clappedTwice: false,
+      nextMenuOpen: false,
+      toggled: false,
       firstClapArmed: true,
       nextState: {
-        ...state,
         inContact: true,
-        firstClapAtMs: nowMs
+        firstClapAtMs: nowMs,
+        cooldownUntilMs: state.cooldownUntilMs
       }
     };
   }
 
   if (state.inContact && palmDistance >= CLAP_RELEASE_DISTANCE) {
     return {
-      clappedTwice: false,
+      nextMenuOpen: menuOpen,
+      toggled: false,
       firstClapArmed: armedValid,
       nextState: {
         ...state,
@@ -91,7 +133,8 @@ export function evaluateDoubleClap(
   }
 
   return {
-    clappedTwice: false,
+    nextMenuOpen: menuOpen,
+    toggled: false,
     firstClapArmed: armedValid,
     nextState: armedValid
       ? state
@@ -103,10 +146,10 @@ export function evaluateDoubleClap(
 }
 
 /**
- * Tracks both visible hands and fires when the user claps both hands together twice.
+ * Tracks both visible hands for Double-Clap (open menu) and Single-Clap (resume instruments).
  */
-export class DoubleClapDetector {
-  private state: DoubleClapState = {
+export class ClapMenuDetector {
+  private state: ClapMenuState = {
     inContact: false,
     firstClapAtMs: 0,
     cooldownUntilMs: 0
@@ -122,27 +165,28 @@ export class DoubleClapDetector {
 
   public update(
     frame: GestureFrame | null,
+    menuOpen: boolean,
     nowMs = performance.now()
-  ): { triggered: boolean; firstClapArmed: boolean } {
+  ): { nextMenuOpen: boolean; toggled: boolean; firstClapArmed: boolean } {
     if (!frame || !frame.isPresent || !frame.secondaryHands?.length) {
-      const armedValid =
-        this.state.firstClapAtMs > 0 && nowMs - this.state.firstClapAtMs <= DOUBLE_CLAP_WINDOW_MS;
-      this.state = {
-        ...this.state,
-        inContact: false,
-        firstClapAtMs: armedValid ? this.state.firstClapAtMs : 0
+      const res = evaluateClapModeToggle(null, menuOpen, this.state, nowMs);
+      this.state = res.nextState;
+      return {
+        nextMenuOpen: res.nextMenuOpen,
+        toggled: false,
+        firstClapArmed: res.firstClapArmed
       };
-      return { triggered: false, firstClapArmed: armedValid };
     }
 
-    const handA = frame.landmarks;
-    const handB = frame.secondaryHands[0]?.landmarks ?? [];
-    const dist = computePalmDistance(handA, handB);
-
-    const res = evaluateDoubleClap(dist, this.state, nowMs);
+    const dist = computePalmDistance(
+      frame.landmarks,
+      frame.secondaryHands[0]?.landmarks ?? []
+    );
+    const res = evaluateClapModeToggle(dist, menuOpen, this.state, nowMs);
     this.state = res.nextState;
     return {
-      triggered: res.clappedTwice,
+      nextMenuOpen: res.nextMenuOpen,
+      toggled: res.toggled,
       firstClapArmed: res.firstClapArmed
     };
   }

@@ -13,11 +13,12 @@ import type {
   ScaleName
 } from './shared/contracts';
 import { CanvasOverlay } from './ui/canvasOverlay';
-import { DoubleClapDetector } from './ui/clapDetector';
+import { ClapMenuDetector } from './ui/clapDetector';
 import { GuidedCoach } from './ui/guidedCoach';
 import { PhysicalInstrumentStage } from './ui/physicalStage';
 import { RadialMenuController } from './ui/radialMenu';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
+import { detectFlatHandVolumePercent } from './ui/volumeGesture';
 import { HandTracker } from './vision/handTracker';
 
 const PRESETS: Array<{ id: InstrumentPreset; label: string }> = [
@@ -126,7 +127,7 @@ function initStudio(): void {
   });
   const backingTrack = new BackingTrackEngine();
   const guidedCoach = new GuidedCoach();
-  const clapDetector = new DoubleClapDetector();
+  const clapDetector = new ClapMenuDetector();
 
   let presetIndex = 0;
   let scaleIndex = 0;
@@ -136,7 +137,7 @@ function initStudio(): void {
   let volumePercent = 80;
 
   let facingMode: CameraFacingMode = 'user';
-  let isMirrored = true;
+  let isMirrored = false;
   let isCameraRunning = false;
   let isToggling = false;
   let menuOpen = false;
@@ -185,9 +186,12 @@ function initStudio(): void {
     physicalStageEl.classList.toggle('is-menu-locked', next);
     cursorToggleBtnEl.classList.toggle('is-active', next);
     cursorToggleBtnEl.setAttribute('aria-pressed', next ? 'true' : 'false');
-    cursorToggleLabelEl.textContent = next ? 'Menu: OPEN (Clap 2x)' : 'Menu: Clap 2x';
+    cursorToggleLabelEl.textContent = next ? 'Menu: OPEN (Clap 1x)' : 'Menu: Clap 2x';
     if (next) {
       synth.releaseAll();
+      backingTrack.stop();
+    } else if (BACKING_TRACKS[musicIndex].id !== 'off') {
+      backingTrack.start();
     }
   }
 
@@ -274,8 +278,7 @@ function initStudio(): void {
     const nextMode: CameraFacingMode =
       facingMode === 'user' ? 'environment' : 'user';
     facingMode = nextMode;
-    isMirrored = nextMode === 'user';
-    radialMenu.setItemValue('rad-cam', nextMode === 'user' ? 'Front' : 'Rear');
+    radialMenu.setItemValue('rad-facing', nextMode === 'user' ? 'Front' : 'Rear');
     applyMirroring(isMirrored);
     if (isCameraRunning) {
       try {
@@ -289,6 +292,7 @@ function initStudio(): void {
 
   function toggleMirror(): void {
     applyMirroring(!isMirrored);
+    radialMenu.setItemValue('rad-cam', isMirrored ? 'Mirror On' : 'Normal');
   }
 
   mirrorToggleBtnEl.addEventListener('click', toggleMirror);
@@ -298,7 +302,7 @@ function initStudio(): void {
   const overlay = new CanvasOverlay({
     canvas: canvasEl,
     video: videoEl,
-    mirrored: facingMode === 'user'
+    mirrored: isMirrored
   });
 
   const radialMenu = new RadialMenuController({
@@ -307,7 +311,7 @@ function initStudio(): void {
     rootEl: radialMenuEl,
     ringEl: radialRingEl,
     centerBtnEl: radialCloseBtnEl,
-    mirrored: facingMode === 'user',
+    mirrored: isMirrored,
     onCloseRequest: () => setMenuOpen(false),
     items: [
       { id: 'rad-preset', kicker: 'Instrument', value: 'Drum + Jazz', onActivate: cyclePreset },
@@ -318,7 +322,8 @@ function initStudio(): void {
       { id: 'rad-pitch', kicker: 'Pitch', value: 'Quantized', onActivate: togglePitchMode },
       { id: 'rad-vol-down', kicker: 'Sound', value: 'Vol − (80%)', onActivate: () => applyVolume(volumePercent - 10) },
       { id: 'rad-pulse', kicker: 'Pace Pulse', value: 'Pulse Off', onActivate: togglePulse },
-      { id: 'rad-cam', kicker: 'Camera', value: 'Front', onActivate: () => void flipCamera() }
+      { id: 'rad-cam', kicker: 'Mirror', value: 'Normal', onActivate: toggleMirror },
+      { id: 'rad-facing', kicker: 'Camera', value: 'Front', onActivate: () => void flipCamera() }
     ]
   });
 
@@ -328,7 +333,7 @@ function initStudio(): void {
     containerEl: physicalStageEl,
     preset: PRESETS[presetIndex].id,
     scale: SCALES[scaleIndex].id,
-    mirrored: facingMode === 'user',
+    mirrored: isMirrored,
     onManualTap: async (trigger) => {
       if (menuOpen) return;
       await tryUnlockAudio();
@@ -450,13 +455,13 @@ function initStudio(): void {
       refreshAudioUnlockBanner();
 
       const nowMs = performance.now();
-      const clapRes = clapDetector.update(frame, nowMs);
-      if (clapRes.triggered) {
-        setMenuOpen(!menuOpen);
+      const clapRes = clapDetector.update(frame, menuOpen, nowMs);
+      if (clapRes.toggled) {
+        setMenuOpen(clapRes.nextMenuOpen);
       } else if (clapRes.firstClapArmed && !menuOpen) {
         cursorToggleLabelEl.textContent = 'Clap 1/2...';
       } else {
-        cursorToggleLabelEl.textContent = menuOpen ? 'Menu: OPEN (Clap 2x)' : 'Menu: Clap 2x';
+        cursorToggleLabelEl.textContent = menuOpen ? 'Menu: OPEN (Clap 1x)' : 'Menu: Clap 2x';
       }
 
       let hoveredCount = 0;
@@ -464,10 +469,17 @@ function initStudio(): void {
       let radialPointer = null;
 
       if (menuOpen) {
-        // Strict Menu Mode: only radial options can be selected; instruments are completely silent
+        // Strict Menu / Cursor Mode: instruments are silent; only radial options & flat-hand volume respond
         physicalStage.update(null, nowMs);
         const radialResult = radialMenu.update(frame, nowMs);
         radialPointer = radialResult.pointer;
+
+        if (!radialResult.hoveredId) {
+          const flatVolume = detectFlatHandVolumePercent(frame, false);
+          if (flatVolume !== null && Math.abs(flatVolume - volumePercent) >= 2) {
+            applyVolume(flatVolume);
+          }
+        }
       } else if (!latestTouchState.active) {
         const stageResult = physicalStage.update(frame, nowMs);
         hoveredCount = stageResult.hoveredIds.length;
@@ -504,7 +516,6 @@ function initStudio(): void {
       const audioStatus = synth.getStatus();
       overlay.render(frame, audioStatus, {
         showHudBars: false,
-        showCursor: false,
         radialPointer
       });
 
@@ -522,7 +533,7 @@ function initStudio(): void {
         setStatus(
           anyTrigger ? 'live' : 'ready',
           menuOpen
-            ? 'Radial Menu (Slide & Pinch)'
+            ? 'Radial Menu (Slide & Hold — Clap 1x to Play)'
             : strikeCount > 0
               ? 'Playing Instrument'
               : totalHands > 1

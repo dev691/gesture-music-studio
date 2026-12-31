@@ -382,7 +382,6 @@ export class PhysicalInstrumentStage {
 
         const hoveredId = hitEl ? hitEl.def.id : null;
         const enteredNew = hoveredId !== null && hoveredId !== prev.lastElementId;
-        const risingPinch = tipIdx === 8 && hand.triggerActive && !prev.lastPinch;
         const downwardStrike = clientY - prev.lastClientY >= DOWNWARD_STRIKE_PX;
 
         if (hitEl && hoveredId) {
@@ -390,7 +389,7 @@ export class PhysicalInstrumentStage {
           const lastHitMs = prev.lastStrikeById[hoveredId] ?? -Infinity;
           if (
             nowMs - lastHitMs >= STRIKE_COOLDOWN_MS &&
-            (enteredNew || risingPinch || downwardStrike)
+            (enteredNew || downwardStrike)
           ) {
             prev.lastStrikeById[hoveredId] = nowMs;
             if (!struckThisFrame.has(hoveredId)) {
@@ -404,7 +403,7 @@ export class PhysicalInstrumentStage {
         this.handStates.set(key, {
           lastElementId: hoveredId,
           lastClientY: clientY,
-          lastPinch: hand.triggerActive,
+          lastPinch: false,
           lastStrikeById: prev.lastStrikeById,
         });
       }

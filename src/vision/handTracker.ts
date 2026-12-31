@@ -405,6 +405,11 @@ export class HandTracker {
       void this.videoElement.play().catch(() => undefined);
     }
 
+    const activeTrack = this.stream?.getVideoTracks()[0];
+    if (activeTrack && activeTrack.readyState === 'ended') {
+      return;
+    }
+
     const perfNow = performance.now();
     const videoTime = this.videoElement.currentTime;
     // Run on every new video frame, or at least ~30fps if a driver stalls currentTime

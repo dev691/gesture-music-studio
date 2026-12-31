@@ -28,7 +28,7 @@
       <main class="stage-viewport" id="stage-viewport" aria-label="Full-Screen VR Gesture Performance Stage">
         <video
           id="camera-video"
-          class="camera-video is-mirrored"
+          class="camera-video"
           playsinline
           muted
           autoplay
@@ -116,11 +116,11 @@
               <button
                 id="mirror-toggle-btn"
                 type="button"
-                class="btn btn-secondary is-active"
-                aria-pressed="true"
+                class="btn btn-secondary"
+                aria-pressed="false"
                 title="Flip horizontal camera mirroring (Left / Right)"
               >
-                <span id="mirror-toggle-label">Mirror: On</span>
+                <span id="mirror-toggle-label">Mirror: Off</span>
               </button>
 
               <button
@@ -190,7 +190,7 @@
             aria-label="Close Radial Menu and Resume Playing"
           >
             <span class="radial-hub-title">MENU</span>
-            <span class="radial-hub-sub">Clap 2x / Click to Play</span>
+            <span class="radial-hub-sub">Clap 1x to Play</span>
           </button>
         </section>
 

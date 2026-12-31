@@ -1,51 +1,67 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DOUBLE_CLAP_COOLDOWN_MS,
+  CLAP_TRANSITION_COOLDOWN_MS,
   DOUBLE_CLAP_WINDOW_MS,
-  evaluateDoubleClap,
+  evaluateClapModeToggle,
 } from '../src/ui/clapDetector';
 
-describe('DoubleClapDetector', () => {
-  it('triggers only on two distinct hand claps within the double-clap window', () => {
+describe('ClapMenuDetector', () => {
+  it('opens menu on Double Clap (2x) and closes menu on Single Clap (1x)', () => {
     const init = { inContact: false, firstClapAtMs: 0, cooldownUntilMs: 0 };
 
-    // Hands apart -> idle
-    const apart = evaluateDoubleClap(0.5, init, 100);
-    expect(apart.clappedTwice).toBe(false);
+    // Hands apart -> menu remains closed
+    const apart = evaluateClapModeToggle(0.5, false, init, 100);
+    expect(apart.toggled).toBe(false);
+    expect(apart.nextMenuOpen).toBe(false);
 
-    // Clap #1 (palms meet <= 0.16) -> arms double clap
-    const clap1 = evaluateDoubleClap(0.1, apart.nextState, 200);
-    expect(clap1.clappedTwice).toBe(false);
+    // Clap #1 -> arms double-clap, menu still closed
+    const clap1 = evaluateClapModeToggle(0.1, false, apart.nextState, 200);
+    expect(clap1.toggled).toBe(false);
     expect(clap1.firstClapArmed).toBe(true);
+    expect(clap1.nextMenuOpen).toBe(false);
 
-    // Holding hands together does not double-trigger
-    const held = evaluateDoubleClap(0.09, clap1.nextState, 280);
-    expect(held.clappedTwice).toBe(false);
+    // Separate hands
+    const sep1 = evaluateClapModeToggle(0.35, false, clap1.nextState, 350);
+    expect(sep1.firstClapArmed).toBe(true);
 
-    // Hands separate (>= 0.24)
-    const release1 = evaluateDoubleClap(0.32, held.nextState, 360);
-    expect(release1.clappedTwice).toBe(false);
-    expect(release1.firstClapArmed).toBe(true);
+    // Clap #2 within window -> opens Radial Menu!
+    const clap2 = evaluateClapModeToggle(0.11, false, sep1.nextState, 500);
+    expect(clap2.toggled).toBe(true);
+    expect(clap2.nextMenuOpen).toBe(true);
 
-    // Clap #2 within window -> triggers radial menu!
-    const clap2 = evaluateDoubleClap(0.11, release1.nextState, 520);
-    expect(clap2.clappedTwice).toBe(true);
+    // Separate after cooldown -> ready inside Menu Mode
+    const afterCooldown = evaluateClapModeToggle(
+      0.4,
+      true,
+      clap2.nextState,
+      500 + CLAP_TRANSITION_COOLDOWN_MS + 50,
+    );
+    expect(afterCooldown.toggled).toBe(false);
+    expect(afterCooldown.nextMenuOpen).toBe(true);
 
-    // During cooldown -> ignored
-    const cooled = evaluateDoubleClap(0.1, clap2.nextState, 520 + DOUBLE_CLAP_COOLDOWN_MS - 100);
-    expect(cooled.clappedTwice).toBe(false);
+    // Single Clap while Menu is open -> immediately closes menu & resumes instruments!
+    const singleClapClose = evaluateClapModeToggle(
+      0.1,
+      true,
+      afterCooldown.nextState,
+      500 + CLAP_TRANSITION_COOLDOWN_MS + 180,
+    );
+    expect(singleClapClose.toggled).toBe(true);
+    expect(singleClapClose.nextMenuOpen).toBe(false);
   });
 
-  it('expires the first clap if second clap is too late', () => {
+  it('does not open menu if second clap happens after double-clap window', () => {
     const init = { inContact: false, firstClapAtMs: 0, cooldownUntilMs: 0 };
-    const clap1 = evaluateDoubleClap(0.1, init, 100);
-    const release1 = evaluateDoubleClap(0.35, clap1.nextState, 200);
-    const lateClap2 = evaluateDoubleClap(
+    const clap1 = evaluateClapModeToggle(0.1, false, init, 100);
+    const sep1 = evaluateClapModeToggle(0.35, false, clap1.nextState, 200);
+    const lateClap2 = evaluateClapModeToggle(
       0.1,
-      release1.nextState,
+      false,
+      sep1.nextState,
       100 + DOUBLE_CLAP_WINDOW_MS + 100,
     );
-    expect(lateClap2.clappedTwice).toBe(false);
+    expect(lateClap2.toggled).toBe(false);
+    expect(lateClap2.nextMenuOpen).toBe(false);
     expect(lateClap2.firstClapArmed).toBe(true);
   });
 });

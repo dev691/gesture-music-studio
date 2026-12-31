@@ -11,6 +11,7 @@ export interface RadialPointerState {
   x: number;
   y: number;
   hoveredId: string | null;
+  progress: number;
 }
 
 export interface RadialMenuUpdateResult {
@@ -19,7 +20,8 @@ export interface RadialMenuUpdateResult {
   activatedId: string | null;
 }
 
-const PINCH_COOLDOWN_MS = 380;
+const SLIDE_DWELL_MS = 600;
+const SLICE_COOLDOWN_MS = 700;
 
 /**
  * Pure radial geometry helper: maps a cursor offset `(dx, dy)` from the wheel center
@@ -40,7 +42,6 @@ export function pickRadialSliceIndex(
     return null;
   }
 
-  // Angle starting at 12 o'clock (-PI/2) moving clockwise
   const rawAngle = Math.atan2(dy, dx) + Math.PI / 2;
   const normalized = ((rawAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const sectorSize = (Math.PI * 2) / sliceCount;
@@ -48,9 +49,9 @@ export function pickRadialSliceIndex(
 }
 
 /**
- * Circular Radial Menu activated by snapping fingers.
- * While open, sliding your hand around the circle selects options and pinching activates them
- * without triggering any musical instrument notes.
+ * Circular Radial Menu activated by Double Clap (and closed by Single Clap).
+ * While open, sliding your hand around the wheel highlights and activates options
+ * via brief slide-hold (~0.6s) or click — zero pinch or snap gestures needed.
  */
 export class RadialMenuController {
   private readonly stageElement: HTMLElement;
@@ -65,7 +66,8 @@ export class RadialMenuController {
   private isOpen = false;
   private nodeMap = new Map<string, HTMLElement>();
   private valueNodeMap = new Map<string, HTMLElement>();
-  private prevPinch = false;
+  private hoveredId: string | null = null;
+  private hoverStartMs = 0;
   private cooldownUntilMs = 0;
 
   constructor(options: {
@@ -84,7 +86,7 @@ export class RadialMenuController {
     this.ringEl = options.ringEl;
     this.centerBtnEl = options.centerBtnEl;
     this.items = options.items;
-    this.mirrored = options.mirrored ?? true;
+    this.mirrored = options.mirrored ?? false;
     this.onCloseRequest = options.onCloseRequest;
 
     this.centerBtnEl.addEventListener('click', () => {
@@ -101,7 +103,8 @@ export class RadialMenuController {
   public setOpen(open: boolean): void {
     this.isOpen = open;
     this.rootEl.hidden = !open;
-    this.prevPinch = false;
+    this.hoveredId = null;
+    this.hoverStartMs = 0;
     this.clearHighlights();
   }
 
@@ -118,8 +121,9 @@ export class RadialMenuController {
 
   public update(frame: GestureFrame | null, nowMs = performance.now()): RadialMenuUpdateResult {
     if (!this.isOpen || !frame || !frame.isPresent || frame.landmarks.length < 21) {
+      this.hoveredId = null;
+      this.hoverStartMs = 0;
       this.clearHighlights();
-      this.prevPinch = false;
       return { pointer: null, hoveredId: null, activatedId: null };
     }
 
@@ -132,8 +136,8 @@ export class RadialMenuController {
     const hands = [frame, ...(frame.secondaryHands ?? [])].filter(
       (h) => h.isPresent && h.landmarks.length >= 21
     );
-    const activeHand = hands.find((h) => h.triggerActive) ?? hands[0];
-    const tip = activeHand?.landmarks[8];
+    const activeHand = hands[0];
+    const tip = activeHand?.landmarks[8] ?? activeHand?.landmarks[9];
     if (!tip) {
       return { pointer: null, hoveredId: null, activatedId: null };
     }
@@ -147,46 +151,59 @@ export class RadialMenuController {
     const dx = clientX - centerX;
     const dy = clientY - centerY;
 
-    const outerRadius = Math.max(180, ringRect.width * 0.62);
+    const outerRadius = Math.max(180, ringRect.width * 0.65);
     const picked = pickRadialSliceIndex(dx, dy, this.items.length, 44, outerRadius);
 
-    let hoveredId: string | null = null;
+    let nextHoveredId: string | null = null;
     if (picked === 'center') {
-      hoveredId = 'center-close';
+      nextHoveredId = 'center-close';
     } else if (typeof picked === 'number' && this.items[picked]) {
-      hoveredId = this.items[picked].id;
+      nextHoveredId = this.items[picked].id;
     }
 
     this.clearHighlights();
-    if (hoveredId === 'center-close') {
+    if (nextHoveredId === 'center-close') {
       this.centerBtnEl.classList.add('is-radial-hover');
-    } else if (hoveredId) {
-      this.nodeMap.get(hoveredId)?.classList.add('is-radial-hover');
+    } else if (nextHoveredId) {
+      this.nodeMap.get(nextHoveredId)?.classList.add('is-radial-hover');
     }
 
-    const risingPinch = activeHand.triggerActive && !this.prevPinch;
-    this.prevPinch = activeHand.triggerActive;
+    if (!nextHoveredId || nextHoveredId === 'center-close') {
+      this.hoveredId = nextHoveredId;
+      this.hoverStartMs = nowMs;
+      return {
+        pointer: { x: localPt.x, y: localPt.y, hoveredId: nextHoveredId, progress: 0 },
+        hoveredId: nextHoveredId,
+        activatedId: null
+      };
+    }
+
+    if (this.hoveredId !== nextHoveredId) {
+      this.hoveredId = nextHoveredId;
+      this.hoverStartMs = nowMs;
+    }
+
+    const inCooldown = nowMs < this.cooldownUntilMs;
+    const elapsed = Math.max(0, nowMs - this.hoverStartMs);
+    const progress = inCooldown ? 0 : Math.min(1, elapsed / SLIDE_DWELL_MS);
 
     let activatedId: string | null = null;
-    if (risingPinch && hoveredId && nowMs >= this.cooldownUntilMs) {
-      this.cooldownUntilMs = nowMs + PINCH_COOLDOWN_MS;
-      activatedId = hoveredId;
-      if (hoveredId === 'center-close') {
-        this.onCloseRequest();
-      } else {
-        const item = this.items.find((i) => i.id === hoveredId);
-        const el = this.nodeMap.get(hoveredId);
-        if (el) {
-          el.classList.add('is-radial-triggered');
-          window.setTimeout(() => el.classList.remove('is-radial-triggered'), 220);
-        }
-        item?.onActivate();
+    if (!inCooldown && progress >= 1) {
+      this.cooldownUntilMs = nowMs + SLICE_COOLDOWN_MS;
+      this.hoverStartMs = nowMs;
+      activatedId = nextHoveredId;
+      const item = this.items.find((i) => i.id === nextHoveredId);
+      const el = this.nodeMap.get(nextHoveredId);
+      if (el) {
+        el.classList.add('is-radial-triggered');
+        window.setTimeout(() => el.classList.remove('is-radial-triggered'), 220);
       }
+      item?.onActivate();
     }
 
     return {
-      pointer: { x: localPt.x, y: localPt.y, hoveredId },
-      hoveredId,
+      pointer: { x: localPt.x, y: localPt.y, hoveredId: nextHoveredId, progress },
+      hoveredId: nextHoveredId,
       activatedId
     };
   }

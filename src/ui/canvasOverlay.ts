@@ -1,6 +1,5 @@
 import type { AudioStatus, GestureFrame, Point3D } from '../shared/contracts';
 import { HAND_CONNECTIONS } from '../vision/gestureExtractor';
-import type { AirPointerRenderState } from './gestureHud';
 import type { RadialPointerState } from './radialMenu';
 
 const FINGERTIP_INDICES = new Set([4, 8, 12, 16, 20]);
@@ -77,8 +76,6 @@ export class CanvasOverlay {
     audioStatus: AudioStatus,
     options?: {
       showHudBars?: boolean;
-      showCursor?: boolean;
-      airPointers?: AirPointerRenderState[];
       radialPointer?: RadialPointerState | null;
     }
   ): void {
@@ -107,14 +104,7 @@ export class CanvasOverlay {
         this.drawSkeleton(handFrame.landmarks, transform, handFrame.triggerActive, isSecondary);
         this.drawPinchIndicator(handFrame, transform);
         this.drawLandmarks(handFrame.landmarks, transform, handFrame, isSecondary);
-        if (options?.showCursor) {
-          this.drawStrikeReticle(handFrame.landmarks[8], transform, isSecondary);
-        }
       });
-    }
-
-    if (options?.showCursor && options?.airPointers && options.airPointers.length > 0) {
-      this.drawAirPointers(options.airPointers);
     }
 
     if (options?.radialPointer) {
@@ -315,83 +305,32 @@ export class CanvasOverlay {
     ctx.restore();
   }
 
-  private drawStrikeReticle(
-    tip: Point3D | undefined,
-    transform: CoverTransform,
-    isSecondary: boolean
-  ): void {
-    if (!tip) return;
-    const pt = this.projectPoint(tip, transform);
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 13, 0, Math.PI * 2);
-    ctx.strokeStyle = isSecondary ? '#f59e0b' : '#22d3ee';
-    ctx.lineWidth = 2.5;
-    ctx.shadowColor = isSecondary ? '#f59e0b' : '#22d3ee';
-    ctx.shadowBlur = 12;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.restore();
-  }
-
   private drawRadialCursor(pointer: RadialPointerState): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(pointer.x, pointer.y, 16, 0, Math.PI * 2);
-    ctx.strokeStyle = pointer.hoveredId ? '#22d3ee' : 'rgba(255, 255, 255, 0.7)';
-    ctx.lineWidth = 3;
-    ctx.shadowColor = '#22d3ee';
-    ctx.shadowBlur = 14;
+    ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
+    ctx.strokeStyle = pointer.hoveredId ? 'rgba(34, 211, 238, 0.4)' : 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 2.5;
     ctx.stroke();
+
+    if (pointer.progress > 0) {
+      const startAngle = -Math.PI / 2;
+      const endAngle = startAngle + pointer.progress * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 18, startAngle, endAngle);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = '#22d3ee';
+      ctx.shadowBlur = 12;
+      ctx.stroke();
+    }
 
     ctx.beginPath();
     ctx.arc(pointer.x, pointer.y, 5, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
-    ctx.restore();
-  }
-
-  private drawAirPointers(pointers: AirPointerRenderState[]): void {
-    const ctx = this.ctx;
-    ctx.save();
-
-    for (const pointer of pointers) {
-      if (!pointer.hoveredTileId) continue;
-
-      // Outer glow ring
-      ctx.beginPath();
-      ctx.arc(pointer.x, pointer.y, 18, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.4)';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      // Dwell progress arc
-      if (pointer.progress > 0) {
-        const startAngle = -Math.PI / 2;
-        const endAngle = startAngle + pointer.progress * Math.PI * 2;
-        ctx.beginPath();
-        ctx.arc(pointer.x, pointer.y, 18, startAngle, endAngle);
-        ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = 3.5;
-        ctx.lineCap = 'round';
-        ctx.shadowColor = '#22d3ee';
-        ctx.shadowBlur = 12;
-        ctx.stroke();
-      }
-
-      // Inner cursor dot
-      ctx.beginPath();
-      ctx.arc(pointer.x, pointer.y, 5, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-    }
-
     ctx.restore();
   }
 

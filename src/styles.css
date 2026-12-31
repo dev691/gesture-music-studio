@@ -406,21 +406,23 @@ button {
   pointer-events: none !important;
 }
 
-/* Non-Interactive Watermark (Never interferes with clicks or selection) */
+/* Non-Interactive Watermark (Large, visible, never blocks clicks or selection) */
 .studio-watermark {
   position: absolute;
-  right: max(18px, env(safe-area-inset-right));
-  bottom: 124px;
+  left: 50%;
+  bottom: 126px;
+  transform: translateX(-50%);
   z-index: 3;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  white-space: nowrap;
+  font-size: clamp(1.35rem, 3.2vw, 2.25rem);
+  font-weight: 800;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(248, 250, 252, 0.24);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  color: rgba(248, 250, 252, 0.28);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
 }
 
 /* Compact Volume Stepper */
