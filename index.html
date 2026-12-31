@@ -68,6 +68,16 @@
 
             <div class="header-actions">
               <button
+                id="cursor-toggle-btn"
+                type="button"
+                class="btn btn-secondary cursor-pill"
+                aria-pressed="false"
+                title="Snap fingers (or press C) to turn Menu Cursor ON/OFF"
+              >
+                <span id="cursor-toggle-label">Cursor: Resting (Snap)</span>
+              </button>
+
+              <button
                 id="pad-drawer-btn"
                 type="button"
                 class="btn btn-secondary"
@@ -102,8 +112,8 @@
           <!-- Gesture-Only On-Screen Setting Tiles (Hover + Double-Pinch 2x or Double-Click) -->
           <nav
             id="air-controls"
-            class="air-controls"
-            aria-label="Gesture-Controlled Settings (Double-pinch or double-click)"
+            class="air-controls is-rested"
+            aria-label="Gesture-Controlled Settings (Snap to wake cursor, then double-pinch)"
           >
             <button
               id="tile-preset"
@@ -269,7 +279,7 @@
           </div>
 
           <p class="gesture-micro-guide">
-            Double-pinch (2x) or double-click top tiles to switch options • Strike keys, drums, or strings in mid-air
+            Snap fingers to toggle Cursor ON/OFF • When Cursor ON: double-pinch top tiles • Strike instruments anytime
           </p>
         </footer>
       </main>

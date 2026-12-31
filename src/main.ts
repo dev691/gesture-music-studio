@@ -11,6 +11,7 @@ import type {
 import { CanvasOverlay } from './ui/canvasOverlay';
 import { GestureHudController } from './ui/gestureHud';
 import { PhysicalInstrumentStage } from './ui/physicalStage';
+import { SnapGestureDetector } from './ui/snapDetector';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
 import { HandTracker } from './vision/handTracker';
 
@@ -68,6 +69,9 @@ function initStudio(): void {
   const toggleLabelEl = getRequiredElement<HTMLSpanElement>('toggle-studio-label');
   const fullscreenBtnEl = getRequiredElement<HTMLButtonElement>('fullscreen-btn');
   const fullscreenLabelEl = getRequiredElement<HTMLSpanElement>('fullscreen-label');
+  const cursorToggleBtnEl = getRequiredElement<HTMLButtonElement>('cursor-toggle-btn');
+  const cursorToggleLabelEl = getRequiredElement<HTMLSpanElement>('cursor-toggle-label');
+  const airControlsEl = getRequiredElement<HTMLElement>('air-controls');
   const padDrawerBtnEl = getRequiredElement<HTMLButtonElement>('pad-drawer-btn');
   const closePadDrawerBtnEl = getRequiredElement<HTMLButtonElement>('close-pad-drawer-btn');
   const touchPadDrawerEl = getRequiredElement<HTMLElement>('touch-pad-drawer');
@@ -116,6 +120,7 @@ function initStudio(): void {
   let facingMode: CameraFacingMode = 'user';
   let isCameraRunning = false;
   let isToggling = false;
+  let cursorEnabled = false;
   let latestFrame: GestureFrame | null = null;
   let vrPulseTimeoutId: number | null = null;
   let latestTouchState: TouchPadState = {
@@ -138,8 +143,29 @@ function initStudio(): void {
     refreshAudioUnlockBanner();
   }
 
-  const handleGlobalGestureUnlock = () => {
+  const snapDetector = new SnapGestureDetector();
+
+  function setCursorEnabled(next: boolean): void {
+    cursorEnabled = next;
+    gestureHud.setCursorEnabled(next);
+    cursorToggleBtnEl.classList.toggle('is-active', next);
+    cursorToggleBtnEl.setAttribute('aria-pressed', next ? 'true' : 'false');
+    cursorToggleLabelEl.textContent = next
+      ? 'Cursor: ON (Snap Off)'
+      : 'Cursor: Resting (Snap)';
+    airControlsEl.classList.toggle('is-rested', !next);
+    airControlsEl.classList.toggle('is-cursor-active', next);
+  }
+
+  cursorToggleBtnEl.addEventListener('click', () => {
+    setCursorEnabled(!cursorEnabled);
+  });
+
+  const handleGlobalGestureUnlock = (event?: Event) => {
     void tryUnlockAudio();
+    if (event instanceof KeyboardEvent && (event.key === 'c' || event.key === 'C')) {
+      setCursorEnabled(!cursorEnabled);
+    }
   };
   window.addEventListener('pointerdown', handleGlobalGestureUnlock, { passive: true });
   window.addEventListener('keydown', handleGlobalGestureUnlock, { passive: true });
@@ -334,6 +360,10 @@ function initStudio(): void {
       refreshAudioUnlockBanner();
 
       const nowMs = performance.now();
+      if (snapDetector.update(frame, nowMs)) {
+        setCursorEnabled(!cursorEnabled);
+      }
+
       const hudResult = gestureHud.update(frame, nowMs);
 
       let hoveredCount = 0;
@@ -372,6 +402,7 @@ function initStudio(): void {
       const audioStatus = synth.getStatus();
       overlay.render(frame, audioStatus, {
         showHudBars: false,
+        showCursor: cursorEnabled,
         airPointers: hudResult.pointers
       });
 
@@ -507,6 +538,8 @@ function initStudio(): void {
     tracker.stop();
     synth.releaseAll();
     gestureHud.reset();
+    snapDetector.reset();
+    setCursorEnabled(false);
     physicalStage.reset();
     overlay.clear();
 

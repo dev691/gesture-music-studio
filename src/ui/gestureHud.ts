@@ -98,6 +98,7 @@ export class GestureHudController {
 
   private activeTileId: string | null = null;
   private prevPinchState = false;
+  private cursorEnabled = false;
   private pinchState: DoublePinchState = {
     armedTileId: null,
     armedAtMs: 0,
@@ -120,6 +121,17 @@ export class GestureHudController {
     this.mirrored = mirrored;
   }
 
+  public setCursorEnabled(enabled: boolean): void {
+    this.cursorEnabled = enabled;
+    if (!enabled) {
+      this.reset();
+    }
+  }
+
+  public isCursorEnabled(): boolean {
+    return this.cursorEnabled;
+  }
+
   public reset(): void {
     this.activeTileId = null;
     this.prevPinchState = false;
@@ -132,7 +144,7 @@ export class GestureHudController {
   }
 
   public update(frame: GestureFrame | null, nowMs = performance.now()): GestureHudResult {
-    if (!frame || !frame.isPresent) {
+    if (!this.cursorEnabled || !frame || !frame.isPresent) {
       this.reset();
       return { pointers: [], isHoveringControls: false };
     }

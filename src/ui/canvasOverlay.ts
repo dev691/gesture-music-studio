@@ -74,7 +74,11 @@ export class CanvasOverlay {
   public render(
     frame: GestureFrame | null,
     audioStatus: AudioStatus,
-    options?: { showHudBars?: boolean; airPointers?: AirPointerRenderState[] }
+    options?: {
+      showHudBars?: boolean;
+      showCursor?: boolean;
+      airPointers?: AirPointerRenderState[];
+    }
   ): void {
     this.syncDimensions();
     const width = this.cssWidth;
@@ -101,11 +105,13 @@ export class CanvasOverlay {
         this.drawSkeleton(handFrame.landmarks, transform, handFrame.triggerActive, isSecondary);
         this.drawPinchIndicator(handFrame, transform);
         this.drawLandmarks(handFrame.landmarks, transform, handFrame, isSecondary);
-        this.drawStrikeReticle(handFrame.landmarks[8], transform, isSecondary);
+        if (options?.showCursor) {
+          this.drawStrikeReticle(handFrame.landmarks[8], transform, isSecondary);
+        }
       });
     }
 
-    if (options?.airPointers && options.airPointers.length > 0) {
+    if (options?.showCursor && options?.airPointers && options.airPointers.length > 0) {
       this.drawAirPointers(options.airPointers);
     }
 

@@ -280,6 +280,24 @@ button {
   gap: 7px;
   width: min(680px, 100%);
   margin: 0 auto;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.air-controls.is-rested {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.air-controls.is-cursor-active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.cursor-pill.is-active {
+  border-color: var(--accent-cyan);
+  background: rgba(6, 182, 212, 0.22);
+  color: #ecfeff;
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.35);
 }
 
 @media (min-width: 720px) {
