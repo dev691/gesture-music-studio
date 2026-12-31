@@ -18,10 +18,12 @@ import { GuidedCoach } from './ui/guidedCoach';
 import { PhysicalInstrumentStage } from './ui/physicalStage';
 import { RadialMenuController } from './ui/radialMenu';
 import { TouchPad, type TouchPadState } from './ui/touchPad';
+import { VoiceCommandController } from './ui/voiceCommands';
 import { detectFlatHandVolumePercent } from './ui/volumeGesture';
 import { HandTracker } from './vision/handTracker';
 
 const PRESETS: Array<{ id: InstrumentPreset; label: string }> = [
+  { id: 'dj-pad', label: 'DJ Launchpad' },
   { id: 'drum-jazz', label: 'Drum + Jazz' },
   { id: 'drum-kit', label: 'Drum Kit' },
   { id: 'electric-piano', label: 'Electric Piano' },
@@ -79,6 +81,8 @@ function initStudio(): void {
   const cursorToggleLabelEl = getRequiredElement<HTMLSpanElement>('cursor-toggle-label');
   const mirrorToggleBtnEl = getRequiredElement<HTMLButtonElement>('mirror-toggle-btn');
   const mirrorToggleLabelEl = getRequiredElement<HTMLSpanElement>('mirror-toggle-label');
+  const voiceToggleBtnEl = getRequiredElement<HTMLButtonElement>('voice-toggle-btn');
+  const voiceToggleLabelEl = getRequiredElement<HTMLSpanElement>('voice-toggle-label');
   const guideToggleBtnEl = getRequiredElement<HTMLButtonElement>('guide-toggle-btn');
   const guideToggleLabelEl = getRequiredElement<HTMLSpanElement>('guide-toggle-label');
   const guideBannerEl = getRequiredElement<HTMLDivElement>('guide-banner');
@@ -120,7 +124,7 @@ function initStudio(): void {
   const touchPadCanvasEl = getRequiredElement<HTMLCanvasElement>('touch-pad-canvas');
 
   const synth = new SynthEngine({
-    preset: 'drum-jazz',
+    preset: 'dj-pad',
     scale: 'dorian',
     pitchMode: 'quantized',
     arpeggioPulse: false
@@ -211,15 +215,22 @@ function initStudio(): void {
   window.addEventListener('pointerdown', handleGlobalGestureUnlock, { passive: true });
   window.addEventListener('keydown', handleGlobalGestureUnlock, { passive: true });
 
-  function cyclePreset(): void {
-    presetIndex = (presetIndex + 1) % PRESETS.length;
-    const next = PRESETS[presetIndex];
+  function selectPresetById(id: InstrumentPreset): void {
+    const idx = PRESETS.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    presetIndex = idx;
+    const next = PRESETS[idx];
     synth.setConfig({ preset: next.id });
     radialMenu.setItemValue('rad-preset', next.label);
     physicalStage.setInstrument(next.id, SCALES[scaleIndex].id);
     if (guidedCoach.isEnabled()) {
       guidedCoach.setLesson(next.id, physicalStage.getElements());
     }
+  }
+
+  function cyclePreset(): void {
+    const nextIdx = (presetIndex + 1) % PRESETS.length;
+    selectPresetById(PRESETS[nextIdx].id);
   }
 
   function cycleScale(): void {
@@ -299,6 +310,53 @@ function initStudio(): void {
 
   guideToggleBtnEl.addEventListener('click', toggleGuidedMode);
 
+  const voiceCommands = new VoiceCommandController({
+    onCommand: (action) => {
+      void tryUnlockAudio();
+      switch (action.type) {
+        case 'set-menu':
+          setMenuOpen(action.open);
+          break;
+        case 'preset':
+          selectPresetById(action.preset);
+          break;
+        case 'guide':
+          if (guidedCoach.isEnabled() !== action.enabled) {
+            toggleGuidedMode();
+          }
+          break;
+        case 'volume-delta':
+          applyVolume(volumePercent + action.delta);
+          break;
+        case 'music': {
+          const mIdx = BACKING_TRACKS.findIndex((t) => t.id === action.trackId);
+          if (mIdx >= 0) {
+            musicIndex = mIdx;
+            backingTrack.setTrack(action.trackId);
+            radialMenu.setItemValue('rad-music', BACKING_TRACKS[mIdx].label);
+          }
+          break;
+        }
+        case 'mirror-toggle':
+          toggleMirror();
+          break;
+      }
+    },
+    onStateChange: (active, supported) => {
+      voiceToggleBtnEl.classList.toggle('is-active', active);
+      voiceToggleBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
+      voiceToggleLabelEl.textContent = !supported
+        ? 'Voice: N/A'
+        : active
+          ? 'Voice: Listening'
+          : 'Voice: Off';
+    }
+  });
+
+  voiceToggleBtnEl.addEventListener('click', () => {
+    voiceCommands.toggle();
+  });
+
   const overlay = new CanvasOverlay({
     canvas: canvasEl,
     video: videoEl,
@@ -314,7 +372,7 @@ function initStudio(): void {
     mirrored: isMirrored,
     onCloseRequest: () => setMenuOpen(false),
     items: [
-      { id: 'rad-preset', kicker: 'Instrument', value: 'Drum + Jazz', onActivate: cyclePreset },
+      { id: 'rad-preset', kicker: 'Instrument', value: 'DJ Launchpad', onActivate: cyclePreset },
       { id: 'rad-vol-up', kicker: 'Sound', value: 'Vol + (80%)', onActivate: () => applyVolume(volumePercent + 10) },
       { id: 'rad-scale', kicker: 'Scale', value: 'Jazz Dorian', onActivate: cycleScale },
       { id: 'rad-music', kicker: 'BG Music', value: 'Off', onActivate: () => void cycleMusic() },
@@ -703,6 +761,7 @@ function initStudio(): void {
 
   let hudRafId: number | null = null;
   const syncLoop = () => {
+    physicalStage.syncDjLoopState(synth.getActiveDjLoop());
     const musicAnalysis = backingTrack.getLiveMusicAnalysis();
     if (guidedCoach.isEnabled()) {
       if (musicAnalysis.active) {
@@ -751,6 +810,7 @@ function initStudio(): void {
     touchPad.destroy();
     overlay.destroy();
     backingTrack.dispose();
+    voiceCommands.stop();
     synth.dispose();
   };
 

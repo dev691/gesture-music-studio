@@ -71,6 +71,20 @@ export function buildGuidedLesson(
       }));
 
   switch (preset) {
+    case 'dj-pad': {
+      const seq = pick([
+        'dj-808',
+        'dj-clap',
+        'dj-hat-roll',
+        'dj-stab',
+        'dj-808',
+        'dj-snare',
+        'dj-acid',
+        'dj-impact'
+      ]);
+      if (seq.length > 0) return seq;
+      break;
+    }
     case 'drum-jazz': {
       const seq = pick([
         'dj-kick',

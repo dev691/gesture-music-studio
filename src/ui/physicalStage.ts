@@ -48,6 +48,94 @@ export function buildPhysicalElements(
   const eightNotes = scaleMidis.slice(0, 8);
 
   switch (preset) {
+    case 'dj-pad':
+      return [
+        {
+          id: 'dj-loop-house',
+          label: 'House Loop',
+          sublabel: 'Deck A • 4/4',
+          visualClass: 'phys-dj-pad phys-dj-loop',
+          trigger: { kind: 'dj', sampleId: 'loop-house', pitchHz: 120, label: 'HOUSE LOOP' },
+        },
+        {
+          id: 'dj-loop-trap',
+          label: 'Trap Loop',
+          sublabel: 'Deck B • 808',
+          visualClass: 'phys-dj-pad phys-dj-loop',
+          trigger: { kind: 'dj', sampleId: 'loop-trap', pitchHz: 140, label: 'TRAP LOOP' },
+        },
+        {
+          id: 'dj-laser',
+          label: 'Laser FX',
+          sublabel: 'FX Sweep',
+          visualClass: 'phys-dj-pad phys-dj-fx',
+          trigger: { kind: 'dj', sampleId: 'laser-fx', pitchHz: 880, label: 'LASER FX' },
+        },
+        {
+          id: 'dj-impact',
+          label: 'Drop Impact',
+          sublabel: 'Sub + Crash',
+          visualClass: 'phys-dj-pad phys-dj-fx',
+          trigger: { kind: 'dj', sampleId: 'drop-impact', pitchHz: 56, label: 'DROP!' },
+        },
+        {
+          id: 'dj-stab',
+          label: 'EDM Stab',
+          sublabel: 'Chord Hit',
+          visualClass: 'phys-dj-pad phys-dj-synth',
+          trigger: { kind: 'dj', sampleId: 'edm-stab', pitchHz: 262, label: 'EDM STAB' },
+        },
+        {
+          id: 'dj-acid',
+          label: 'Acid Bass',
+          sublabel: '303 Drop',
+          visualClass: 'phys-dj-pad phys-dj-synth',
+          trigger: { kind: 'dj', sampleId: 'acid-bass', pitchHz: 65, label: 'ACID BASS' },
+        },
+        {
+          id: 'dj-lead',
+          label: 'Synth Lead',
+          sublabel: 'Festival',
+          visualClass: 'phys-dj-pad phys-dj-synth',
+          trigger: { kind: 'dj', sampleId: 'festival-lead', pitchHz: 392, label: 'LEAD' },
+        },
+        {
+          id: 'dj-bell',
+          label: 'Bell Chop',
+          sublabel: 'FM Pluck',
+          visualClass: 'phys-dj-pad phys-dj-synth',
+          trigger: { kind: 'dj', sampleId: 'bell-chop', pitchHz: 587, label: 'BELL CHOP' },
+        },
+        {
+          id: 'dj-808',
+          label: '808 Kick',
+          sublabel: 'Sub Boom',
+          visualClass: 'phys-dj-pad phys-dj-beat',
+          trigger: { kind: 'dj', sampleId: '808-kick', pitchHz: 46, label: '808 KICK' },
+        },
+        {
+          id: 'dj-snare',
+          label: 'Trap Snare',
+          sublabel: 'Club Snap',
+          visualClass: 'phys-dj-pad phys-dj-beat',
+          trigger: { kind: 'dj', sampleId: 'trap-snare', pitchHz: 220, label: 'SNARE' },
+        },
+        {
+          id: 'dj-clap',
+          label: 'Club Clap',
+          sublabel: 'Stereo Hit',
+          visualClass: 'phys-dj-pad phys-dj-beat',
+          trigger: { kind: 'dj', sampleId: 'club-clap', pitchHz: 260, label: 'CLAP' },
+        },
+        {
+          id: 'dj-hat-roll',
+          label: 'Hi-Hat Roll',
+          sublabel: '32nd Burst',
+          visualClass: 'phys-dj-pad phys-dj-beat',
+          trigger: { kind: 'dj', sampleId: 'hat-roll', pitchHz: 520, label: 'HAT ROLL' },
+        },
+      ];
+
     case 'drum-jazz': {
       const jazzChords = [0, 0.3, 0.6, 0.9].map((norm) =>
         getJazzChordNotes(norm, scale, 52),
@@ -282,6 +370,11 @@ export class PhysicalInstrumentStage {
 
   public getElements(): readonly PhysicalElementDef[] {
     return this.elements;
+  }
+
+  public syncDjLoopState(activeLoop: 'off' | 'house' | 'trap'): void {
+    this.domNodes.get('dj-loop-house')?.classList.toggle('is-loop-active', activeLoop === 'house');
+    this.domNodes.get('dj-loop-trap')?.classList.toggle('is-loop-active', activeLoop === 'trap');
   }
 
   public applyGuidedState(guide: GuidedHudState): void {

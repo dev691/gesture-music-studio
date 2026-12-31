@@ -64,6 +64,7 @@ describe('vrInstruments hit detection', () => {
   });
 
   it('builds physical instrument layouts for every preset', () => {
+    expect(buildPhysicalElements('dj-pad', 'dorian').length).toBe(12);
     expect(buildPhysicalElements('drum-jazz', 'dorian').length).toBe(8);
     expect(buildPhysicalElements('drum-kit', 'dorian').length).toBe(6);
     expect(buildPhysicalElements('electric-piano', 'major').length).toBe(8);

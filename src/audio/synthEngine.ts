@@ -1,6 +1,7 @@
 import * as Tone from 'tone';
 import type {
   AudioStatus,
+  DjPadSampleId,
   GestureFrame,
   InstrumentPreset,
   PhysicalTriggerSpec,
@@ -80,6 +81,10 @@ export class SynthEngine {
   private activeArpFrequencies: number[] = [];
   private activeDrumSelections: Array<{ piece: DrumPiece; pitchHz: number }> = [];
   private lastDrumSignature = '';
+  private djLoopMode: 'off' | 'house' | 'trap' = 'off';
+  private djLoopStep = 0;
+  private djLoopTimer: Tone.Loop | null = null;
+  private laserSynth: Tone.Synth | null = null;
 
   private currentNoteLabel = 'C4';
   private currentFrequencyHz = 261.6255653005986;
@@ -311,8 +316,20 @@ export class SynthEngine {
     return this.updateFromGesture(syntheticFrame);
   }
 
+  public getActiveDjLoop(): 'off' | 'house' | 'trap' {
+    return this.djLoopMode;
+  }
+
+  public stopDjLoop(): void {
+    this.djLoopMode = 'off';
+    this.djLoopStep = 0;
+    if (this.djLoopTimer && this.djLoopTimer.state === 'started') {
+      this.djLoopTimer.stop(0);
+    }
+  }
+
   /**
-   * Plays one or more physical on-screen instrument strikes (specific piano keys,
+   * Plays one or more physical on-screen instrument strikes (DJ pads, piano keys,
    * harp strings, bass frets, chord pads, or drum pieces) simultaneously.
    */
   public triggerPhysicalStrikes(
@@ -353,6 +370,11 @@ export class SynthEngine {
         latestFreqHz = strike.pitchHz;
         if (canPlay) {
           this.triggerDrumHit(strike.piece, strike.pitchHz, hitTime, 0.9);
+        }
+      } else if (strike.kind === 'dj') {
+        latestFreqHz = strike.pitchHz;
+        if (canPlay) {
+          this.triggerDjSample(strike.sampleId, hitTime);
         }
       } else {
         latestFreqHz = strike.frequencyHz;
@@ -505,6 +527,7 @@ export class SynthEngine {
    */
   public releaseAll(): void {
     this.stopArpLoop();
+    this.stopDjLoop();
     this.releaseSustainedVoices();
     this.isPlaying = false;
   }
@@ -537,6 +560,14 @@ export class SynthEngine {
       this.arpLoop.dispose();
       this.arpLoop = null;
     }
+
+    if (this.djLoopTimer) {
+      this.djLoopTimer.dispose();
+      this.djLoopTimer = null;
+    }
+
+    this.laserSynth?.dispose();
+    this.laserSynth = null;
 
     if (this.voices) {
       const uniqueNodes = new Set<Tone.ToneAudioNode>();
@@ -824,17 +855,131 @@ export class SynthEngine {
     this.arpLoop = new Tone.Loop((time) => {
       this.onArpTick(time);
     }, '8n');
+
+    this.laserSynth = new Tone.Synth({
+      oscillator: { type: 'sawtooth' },
+      envelope: { attack: 0.004, decay: 0.24, sustain: 0, release: 0.1 },
+    }).connect(this.masterFilter);
+    this.laserSynth.volume.value = -7;
+
+    this.djLoopTimer = new Tone.Loop((time) => {
+      this.onDjLoopTick(time);
+    }, '16n');
   }
 
   private getActivePair(): PresetVoicePair | null {
     if (
       !this.voices ||
       this.config.preset === 'drum-kit' ||
-      this.config.preset === 'drum-jazz'
+      this.config.preset === 'drum-jazz' ||
+      this.config.preset === 'dj-pad'
     ) {
       return null;
     }
     return this.voices[this.config.preset];
+  }
+
+  private triggerDjSample(sampleId: DjPadSampleId, hitTime: number): void {
+    switch (sampleId) {
+      case '808-kick':
+        this.triggerDrumHit('kick', 46, hitTime, 0.96);
+        break;
+      case 'trap-snare':
+        this.triggerDrumHit('snare', 220, hitTime, 0.9);
+        this.triggerDrumHit('tom', 170, hitTime, 0.55);
+        break;
+      case 'club-clap':
+        this.triggerDrumHit('snare', 260, hitTime, 0.72);
+        this.triggerDrumHit('snare', 260, hitTime + 0.014, 0.65);
+        this.triggerDrumHit('snare', 260, hitTime + 0.028, 0.85);
+        break;
+      case 'hat-roll':
+        this.triggerDrumHit('hihat', 460, hitTime, 0.75);
+        this.triggerDrumHit('hihat', 520, hitTime + 0.055, 0.68);
+        this.triggerDrumHit('hihat', 580, hitTime + 0.11, 0.82);
+        break;
+      case 'edm-stab': {
+        const chord = getJazzChordNotes(0.45, this.config.scale, 60);
+        const poly = this.voices?.['warm-pad'].poly;
+        if (poly && !(poly instanceof Tone.MonoSynth)) {
+          poly.triggerAttackRelease(chord.notes, '8n', hitTime, 0.88);
+        }
+        break;
+      }
+      case 'acid-bass': {
+        const poly = this.voices?.['bass-lead'].poly;
+        poly?.triggerAttackRelease('C2', '8n', hitTime, 0.92);
+        break;
+      }
+      case 'laser-fx':
+        if (this.laserSynth) {
+          this.laserSynth.triggerAttackRelease(1350, '8n', hitTime, 0.75);
+          this.laserSynth.frequency.exponentialRampTo(120, 0.2, hitTime);
+        }
+        break;
+      case 'drop-impact':
+        this.triggerDrumHit('kick', 42, hitTime, 1);
+        this.triggerDrumHit('crash', 560, hitTime, 0.9);
+        break;
+      case 'festival-lead': {
+        const lead = mapPitchToFrequency(0.65, this.config.scale, 'quantized', 1, 60, 2);
+        const poly = this.voices?.['warm-pad'].poly;
+        if (poly && !(poly instanceof Tone.MonoSynth)) {
+          poly.triggerAttackRelease(lead.noteLabel, '8n', hitTime, 0.86);
+        }
+        break;
+      }
+      case 'bell-chop': {
+        const poly = this.voices?.['electric-piano'].poly;
+        if (poly && !(poly instanceof Tone.MonoSynth)) {
+          poly.triggerAttackRelease(['G4', 'D5'], '16n', hitTime, 0.84);
+        }
+        break;
+      }
+      case 'loop-house':
+        this.toggleDjLoop('house');
+        break;
+      case 'loop-trap':
+        this.toggleDjLoop('trap');
+        break;
+    }
+  }
+
+  private toggleDjLoop(target: 'house' | 'trap'): void {
+    if (this.djLoopMode === target) {
+      this.stopDjLoop();
+      return;
+    }
+    this.djLoopMode = target;
+    this.djLoopStep = 0;
+    const transport = Tone.getTransport();
+    if (transport.state !== 'started') {
+      transport.start();
+    }
+    if (this.djLoopTimer && this.djLoopTimer.state !== 'started') {
+      this.djLoopTimer.start(0);
+    }
+  }
+
+  private onDjLoopTick(time: number): void {
+    if (this.djLoopMode === 'off' || !this.drumKit) return;
+    const step = this.djLoopStep % 16;
+    this.djLoopStep = (this.djLoopStep + 1) % 16;
+
+    if (this.djLoopMode === 'house') {
+      if (step % 4 === 0) this.triggerDrumHit('kick', 50, time, 0.88);
+      if (step === 4 || step === 12) this.triggerDrumHit('snare', 220, time, 0.72);
+      if (step % 4 === 2) this.triggerDrumHit('hihat', 480, time, 0.65);
+      return;
+    }
+
+    if (this.djLoopMode === 'trap') {
+      if (step === 0 || step === 6 || step === 10) this.triggerDrumHit('kick', 45, time, 0.92);
+      if (step === 8) this.triggerDrumHit('snare', 210, time, 0.86);
+      if (step % 2 === 0 || step === 13 || step === 15) {
+        this.triggerDrumHit('hihat', 540, time, step >= 12 ? 0.74 : 0.45);
+      }
+    }
   }
 
   private updateDrumKitFromGesture(

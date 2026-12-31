@@ -37,6 +37,7 @@ export interface GestureFrame {
 }
 
 export type InstrumentPreset =
+  | 'dj-pad'
   | 'drum-jazz'
   | 'drum-kit'
   | 'electric-piano'
@@ -53,9 +54,24 @@ export type ScaleName =
 
 export type PitchMode = 'quantized' | 'glide';
 
+export type DjPadSampleId =
+  | '808-kick'
+  | 'trap-snare'
+  | 'club-clap'
+  | 'hat-roll'
+  | 'edm-stab'
+  | 'acid-bass'
+  | 'laser-fx'
+  | 'drop-impact'
+  | 'festival-lead'
+  | 'bell-chop'
+  | 'loop-house'
+  | 'loop-trap';
+
 export type PhysicalTriggerSpec =
   | { kind: 'drum'; piece: 'kick' | 'snare' | 'tom' | 'hihat' | 'crash' | 'ride'; pitchHz: number; label: string }
-  | { kind: 'note'; preset: 'electric-piano' | 'plucked-harp' | 'bass-lead' | 'warm-pad'; notes: string[]; frequencyHz: number; label: string };
+  | { kind: 'note'; preset: 'electric-piano' | 'plucked-harp' | 'bass-lead' | 'warm-pad'; notes: string[]; frequencyHz: number; label: string }
+  | { kind: 'dj'; sampleId: DjPadSampleId; pitchHz: number; label: string };
 
 export type StageMode = 'vr-stage' | 'air-synth';
 
