@@ -516,13 +516,13 @@ button {
 
 .touch-pad-hint {
   margin: 0;
-  max-width: min(195px, calc(100% - 140px));
-  font-size: 0.72rem;
+  max-width: min(170px, calc(100% - 172px));
+  font-size: 0.68rem;
   line-height: 1.35;
   color: var(--text-secondary);
   text-align: center;
   background: rgba(10, 12, 18, 0.78);
-  padding: 5px 10px;
+  padding: 5px 8px;
   border-radius: 10px;
   border: 1px solid rgba(148, 163, 184, 0.14);
   transition: opacity 0.15s ease;
