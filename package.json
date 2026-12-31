@@ -11,6 +11,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "postinstall": "node scripts/copy-mediapipe-wasm.mjs",
     "cap:sync": "npm run build && npx cap sync",
     "electron:dev": "npm run build && npx electron .",
     "electron:pack": "npm run build && npx electron-builder --dir"

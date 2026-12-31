@@ -3,6 +3,7 @@ dist/
 android/
 ios/
 release/
+public/mediapipe/wasm/
 .DS_Store
 *.log
 .env*
