@@ -45,6 +45,16 @@ describe('parseVoiceCommand', () => {
     expect(parseVoiceCommand('GMS full screen')).toEqual({
       type: 'fullscreen-toggle',
     });
+    expect(parseVoiceCommand('Turn the guide on')).toEqual({
+      type: 'guide',
+      enabled: true,
+    });
+    expect(parseVoiceCommand('GMS record beat')).toEqual({
+      type: 'loop-activate',
+    });
+    expect(parseVoiceCommand('GMS stop loop')).toEqual({
+      type: 'loop-stop',
+    });
     expect(parseVoiceCommand('guide on')).toEqual({
       type: 'guide',
       enabled: true,

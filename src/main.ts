@@ -3,12 +3,14 @@
  */
 import './styles.css';
 import { BACKING_TRACKS, BackingTrackEngine } from './audio/backingTrack';
+import { BeatLooper, type BeatLooperState } from './audio/beatLooper';
 import { SynthEngine } from './audio/synthEngine';
 import type {
   AudioStatus,
   CameraFacingMode,
   GestureFrame,
   InstrumentPreset,
+  PhysicalTriggerSpec,
   PitchMode,
   ScaleName
 } from './shared/contracts';
@@ -83,6 +85,8 @@ function initStudio(): void {
   const mirrorToggleLabelEl = getRequiredElement<HTMLSpanElement>('mirror-toggle-label');
   const voiceToggleBtnEl = getRequiredElement<HTMLButtonElement>('voice-toggle-btn');
   const voiceToggleLabelEl = getRequiredElement<HTMLSpanElement>('voice-toggle-label');
+  const loopBtnEl = getRequiredElement<HTMLButtonElement>('loop-btn');
+  const loopBtnLabelEl = getRequiredElement<HTMLSpanElement>('loop-btn-label');
   const guideToggleBtnEl = getRequiredElement<HTMLButtonElement>('guide-toggle-btn');
   const guideToggleLabelEl = getRequiredElement<HTMLSpanElement>('guide-toggle-label');
   const guideBannerEl = getRequiredElement<HTMLDivElement>('guide-banner');
@@ -132,12 +136,53 @@ function initStudio(): void {
   const backingTrack = new BackingTrackEngine();
   const guidedCoach = new GuidedCoach();
   const clapDetector = new ClapMenuDetector();
+  const latchedPads = new Map<string, PhysicalTriggerSpec>();
+  let lastLatchedPulseMs = 0;
+
+  function updateLoopButtonUi(state: BeatLooperState): void {
+    const isActive = state.mode !== 'idle';
+    loopBtnEl.classList.toggle('is-active', isActive);
+    loopBtnEl.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    if (state.mode === 'idle') {
+      loopBtnLabelEl.textContent = 'Loop: Off';
+      radialMenu.setItemValue('rad-loop', 'Off');
+    } else if (state.mode === 'armed') {
+      loopBtnLabelEl.textContent = 'Loop: Arm';
+      radialMenu.setItemValue('rad-loop', 'Armed');
+    } else if (state.mode === 'recording') {
+      loopBtnLabelEl.textContent = `Rec (${state.eventCount})`;
+      radialMenu.setItemValue('rad-loop', 'Recording');
+    } else {
+      loopBtnLabelEl.textContent = `Loop (${state.eventCount}) · 2x Stop`;
+      radialMenu.setItemValue('rad-loop', 'Playing');
+    }
+  }
+
+  const beatLooper = new BeatLooper({
+    defaultLoopMs: 2000,
+    onStateChange: updateLoopButtonUi
+  });
+
+  function stopAllBeatLoops(): void {
+    beatLooper.stopAndClear(performance.now());
+    latchedPads.clear();
+    synth.stopDjLoop();
+    physicalStage.syncLatchedElements(new Set());
+  }
+
+  loopBtnEl.addEventListener('click', () => {
+    void tryUnlockAudio();
+    beatLooper.activate(performance.now());
+  });
+  loopBtnEl.addEventListener('dblclick', (event) => {
+    event.preventDefault();
+    stopAllBeatLoops();
+  });
 
   let presetIndex = 0;
   let scaleIndex = 0;
   let musicIndex = 0;
   let pitchMode: PitchMode = 'quantized';
-  let pulseEnabled = false;
   let volumePercent = 80;
 
   let facingMode: CameraFacingMode = 'user';
@@ -263,12 +308,6 @@ function initStudio(): void {
     radialMenu.setItemValue('rad-pitch', pitchMode === 'quantized' ? 'Quantized' : 'Glide');
   }
 
-  function togglePulse(): void {
-    pulseEnabled = !pulseEnabled;
-    synth.setConfig({ arpeggioPulse: pulseEnabled });
-    radialMenu.setItemValue('rad-pulse', pulseEnabled ? 'Pulse On' : 'Pulse Off');
-  }
-
   async function cycleMusic(): Promise<void> {
     await tryUnlockAudio();
     musicIndex = (musicIndex + 1) % BACKING_TRACKS.length;
@@ -360,6 +399,12 @@ function initStudio(): void {
         case 'fullscreen-toggle':
           void toggleFullscreen();
           break;
+        case 'loop-activate':
+          beatLooper.activate(performance.now());
+          break;
+        case 'loop-stop':
+          stopAllBeatLoops();
+          break;
       }
     },
     onStateChange: (active, supported) => {
@@ -403,7 +448,18 @@ function initStudio(): void {
       { id: 'rad-voice', kicker: 'Voice', value: 'Off', onActivate: () => voiceCommands.toggle() },
       { id: 'rad-pitch', kicker: 'Pitch', value: 'Quantized', onActivate: togglePitchMode },
       { id: 'rad-vol-down', kicker: 'Sound', value: 'Vol − (80%)', onActivate: () => applyVolume(volumePercent - 10) },
-      { id: 'rad-pulse', kicker: 'Pace Pulse', value: 'Pulse Off', onActivate: togglePulse },
+      {
+        id: 'rad-loop',
+        kicker: 'Beat Loop',
+        value: 'Off',
+        onActivate: () => {
+          if (beatLooper.getState().mode === 'playing') {
+            stopAllBeatLoops();
+          } else {
+            beatLooper.activate(performance.now());
+          }
+        }
+      },
       { id: 'rad-cam', kicker: 'Mirror', value: 'Mirror On', onActivate: toggleMirror },
       { id: 'rad-facing', kicker: 'Camera', value: 'Front', onActivate: () => void flipCamera() }
     ]
@@ -419,14 +475,38 @@ function initStudio(): void {
     onManualTap: async (trigger) => {
       if (menuOpen) return;
       await tryUnlockAudio();
+      const nowMs = performance.now();
+      beatLooper.recordTriggers([trigger], nowMs);
       const tappedId =
         physicalStage.getElements().find((el) => el.trigger.label === trigger.label)?.id ??
         null;
       if (tappedId) {
-        guidedCoach.recordStrikes([tappedId], performance.now());
+        guidedCoach.recordStrikes([tappedId], nowMs);
       }
       const status = synth.triggerPhysicalStrikes([trigger]);
       updateHud(status, 0.5, 0.45, 0.65, trigger.label);
+    },
+    onHoldLatch: (trigger, elementId) => {
+      if (menuOpen) return;
+      if (
+        trigger.kind === 'dj' &&
+        (trigger.sampleId === 'loop-house' || trigger.sampleId === 'loop-trap')
+      ) {
+        return;
+      }
+      latchedPads.set(elementId, trigger);
+      physicalStage.syncLatchedElements(new Set(latchedPads.keys()));
+    },
+    onDoubleTap: (trigger, elementId) => {
+      if (
+        trigger.kind === 'dj' &&
+        (trigger.sampleId === 'loop-house' || trigger.sampleId === 'loop-trap')
+      ) {
+        synth.stopDjLoop();
+      }
+      if (latchedPads.delete(elementId)) {
+        physicalStage.syncLatchedElements(new Set(latchedPads.keys()));
+      }
     }
   });
 
@@ -592,6 +672,8 @@ function initStudio(): void {
         strikeCount = stageResult.strikes.length;
 
         if (strikeCount > 0) {
+          const struckTriggers = stageResult.strikes.map((s) => s.trigger);
+          beatLooper.recordTriggers(struckTriggers, nowMs);
           guidedCoach.recordStrikes(
             stageResult.strikes.map((s) => s.id),
             nowMs
@@ -809,7 +891,22 @@ function initStudio(): void {
 
   let hudRafId: number | null = null;
   const syncLoop = () => {
+    const nowMs = performance.now();
     physicalStage.syncDjLoopState(synth.getActiveDjLoop());
+    if (!menuOpen) {
+      const dueHits = beatLooper.tick(nowMs);
+      if (dueHits.length > 0) {
+        synth.triggerPhysicalStrikes(dueHits);
+      }
+      if (latchedPads.size > 0) {
+        const bpm = Math.max(60, synth.getStatus().bpm || 120);
+        const beatIntervalMs = Math.max(250, Math.round(60000 / bpm));
+        if (nowMs - lastLatchedPulseMs >= beatIntervalMs) {
+          lastLatchedPulseMs = nowMs;
+          synth.triggerPhysicalStrikes(Array.from(latchedPads.values()));
+        }
+      }
+    }
     const musicAnalysis = backingTrack.getLiveMusicAnalysis();
     if (guidedCoach.isEnabled()) {
       if (musicAnalysis.active) {
@@ -876,10 +973,21 @@ function registerServiceWorker(): void {
 
   if (!isSupportedOrigin) return;
 
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!refreshing) {
+      refreshing = true;
+      window.location.reload();
+    }
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Optional in unsupported contexts
-    });
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {
+        // Optional in unsupported contexts
+      });
   });
 }
 

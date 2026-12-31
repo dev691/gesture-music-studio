@@ -85,6 +85,7 @@ export class SynthEngine {
   private djLoopStep = 0;
   private djLoopTimer: Tone.Loop | null = null;
   private laserSynth: Tone.Synth | null = null;
+  private voiceNextTime = new Map<string, number>();
 
   private currentNoteLabel = 'C4';
   private currentFrequencyHz = 261.6255653005986;
@@ -381,10 +382,15 @@ export class SynthEngine {
         if (canPlay && this.voices) {
           const pair = this.voices[strike.preset];
           const duration = strike.preset === 'warm-pad' ? '2n' : '4n';
-          if (pair.poly instanceof Tone.MonoSynth) {
-            pair.poly.triggerAttackRelease(strike.notes[0] ?? 'C2', duration, hitTime, 0.85);
-          } else {
-            pair.poly.triggerAttackRelease(strike.notes, duration, hitTime, 0.8);
+          const safeT = this.claimVoiceTime(`poly:${strike.preset}`, hitTime);
+          try {
+            if (pair.poly instanceof Tone.MonoSynth) {
+              pair.poly.triggerAttackRelease(strike.notes[0] ?? 'C2', duration, safeT, 0.85);
+            } else {
+              pair.poly.triggerAttackRelease(strike.notes, duration, safeT, 0.8);
+            }
+          } catch {
+            // Ignore overlapping Tone scheduler voice collision
           }
         }
       }
@@ -600,6 +606,7 @@ export class SynthEngine {
     this.masterGain?.dispose();
     this.masterGain = null;
 
+    this.voiceNextTime.clear();
     this.isAudioReady = false;
     this.isPlaying = false;
     this.disposed = true;
@@ -902,19 +909,37 @@ export class SynthEngine {
         const chord = getJazzChordNotes(0.45, this.config.scale, 60);
         const poly = this.voices?.['warm-pad'].poly;
         if (poly && !(poly instanceof Tone.MonoSynth)) {
-          poly.triggerAttackRelease(chord.notes, '8n', hitTime, 0.88);
+          const safeT = this.claimVoiceTime('dj:edm-stab', hitTime);
+          try {
+            poly.triggerAttackRelease(chord.notes, '8n', safeT, 0.88);
+          } catch {
+            // Ignore voice contention
+          }
         }
         break;
       }
       case 'acid-bass': {
         const poly = this.voices?.['bass-lead'].poly;
-        poly?.triggerAttackRelease('C2', '8n', hitTime, 0.92);
+        if (poly) {
+          const safeT = this.claimVoiceTime('dj:acid-bass', hitTime);
+          try {
+            poly.triggerAttackRelease('C2', '8n', safeT, 0.92);
+          } catch {
+            // Ignore voice contention
+          }
+        }
         break;
       }
       case 'laser-fx':
         if (this.laserSynth) {
-          this.laserSynth.triggerAttackRelease(1350, '8n', hitTime, 0.75);
-          this.laserSynth.frequency.exponentialRampTo(120, 0.2, hitTime);
+          const safeT = this.claimVoiceTime('dj:laser-fx', hitTime);
+          try {
+            this.laserSynth.frequency.cancelScheduledValues(safeT);
+            this.laserSynth.triggerAttackRelease(1350, '8n', safeT, 0.75);
+            this.laserSynth.frequency.exponentialRampTo(120, 0.16, safeT + 0.005);
+          } catch {
+            // Ignore rapid ramp overlap
+          }
         }
         break;
       case 'drop-impact':
@@ -925,31 +950,37 @@ export class SynthEngine {
         const lead = mapPitchToFrequency(0.65, this.config.scale, 'quantized', 1, 60, 2);
         const poly = this.voices?.['warm-pad'].poly;
         if (poly && !(poly instanceof Tone.MonoSynth)) {
-          poly.triggerAttackRelease(lead.noteLabel, '8n', hitTime, 0.86);
+          const safeT = this.claimVoiceTime('dj:festival-lead', hitTime);
+          try {
+            poly.triggerAttackRelease(lead.noteLabel, '8n', safeT, 0.86);
+          } catch {
+            // Ignore voice contention
+          }
         }
         break;
       }
       case 'bell-chop': {
         const poly = this.voices?.['electric-piano'].poly;
         if (poly && !(poly instanceof Tone.MonoSynth)) {
-          poly.triggerAttackRelease(['G4', 'D5'], '16n', hitTime, 0.84);
+          const safeT = this.claimVoiceTime('dj:bell-chop', hitTime);
+          try {
+            poly.triggerAttackRelease(['G4', 'D5'], '16n', safeT, 0.84);
+          } catch {
+            // Ignore voice contention
+          }
         }
         break;
       }
       case 'loop-house':
-        this.toggleDjLoop('house');
+        this.startDjLoop('house');
         break;
       case 'loop-trap':
-        this.toggleDjLoop('trap');
+        this.startDjLoop('trap');
         break;
     }
   }
 
-  private toggleDjLoop(target: 'house' | 'trap'): void {
-    if (this.djLoopMode === target) {
-      this.stopDjLoop();
-      return;
-    }
+  private startDjLoop(target: 'house' | 'trap'): void {
     this.djLoopMode = target;
     this.djLoopStep = 0;
     const transport = Tone.getTransport();
@@ -1057,6 +1088,15 @@ export class SynthEngine {
     return this.getStatus();
   }
 
+  private claimVoiceTime(voiceKey: string, requested = Tone.now()): number {
+    const base = Number.isFinite(requested) ? requested : Tone.now();
+    const floor = Math.max(Tone.now() + 0.002, base);
+    const prev = this.voiceNextTime.get(voiceKey) ?? -Infinity;
+    const safe = floor <= prev ? prev + 0.015 : floor;
+    this.voiceNextTime.set(voiceKey, safe);
+    return safe;
+  }
+
   private triggerDrumHit(
     piece: DrumPiece | 'crash' | 'ride',
     pitchHz: number,
@@ -1066,24 +1106,29 @@ export class SynthEngine {
     if (!this.drumKit) return;
     const slot = this.drumKit.nextVoiceIdx % 2;
     this.drumKit.nextVoiceIdx = (this.drumKit.nextVoiceIdx + 1) % 2;
+    const safeT = this.claimVoiceTime(`${piece}:${slot}`, time);
 
-    switch (piece) {
-      case 'kick':
-        this.drumKit.kick[slot].triggerAttackRelease(pitchHz, '8n', time, velocity);
-        break;
-      case 'tom':
-        this.drumKit.tom[slot].triggerAttackRelease(pitchHz, '8n', time, velocity);
-        break;
-      case 'snare':
-        this.drumKit.snare[slot].triggerAttackRelease('16n', time, velocity);
-        break;
-      case 'hihat':
-      case 'ride':
-        this.drumKit.hihat[slot].triggerAttackRelease(pitchHz, '32n', time, velocity * 0.85);
-        break;
-      case 'crash':
-        this.drumKit.crash.triggerAttackRelease(pitchHz, '8n', time, velocity * 0.85);
-        break;
+    try {
+      switch (piece) {
+        case 'kick':
+          this.drumKit.kick[slot].triggerAttackRelease(pitchHz, '8n', safeT, velocity);
+          break;
+        case 'tom':
+          this.drumKit.tom[slot].triggerAttackRelease(pitchHz, '8n', safeT, velocity);
+          break;
+        case 'snare':
+          this.drumKit.snare[slot].triggerAttackRelease('16n', safeT, velocity);
+          break;
+        case 'hihat':
+        case 'ride':
+          this.drumKit.hihat[slot].triggerAttackRelease(pitchHz, '32n', safeT, velocity * 0.85);
+          break;
+        case 'crash':
+          this.drumKit.crash.triggerAttackRelease(pitchHz, '8n', safeT, velocity * 0.85);
+          break;
+      }
+    } catch {
+      // Guard against rare WebAudio/Tone scheduler overlaps
     }
   }
 

@@ -657,7 +657,8 @@ button {
   border-color: rgba(251, 113, 133, 0.72);
 }
 
-.phys-dj-pad.is-loop-active {
+.phys-dj-pad.is-loop-active,
+.phys-pad.is-pad-latched {
   border-color: #34d399 !important;
   box-shadow: 0 0 28px rgba(16, 185, 129, 0.65), inset 0 0 18px rgba(16, 185, 129, 0.3);
 }

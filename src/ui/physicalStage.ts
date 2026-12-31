@@ -313,6 +313,8 @@ export function buildPhysicalElements(
 
 interface PhysicalHandState {
   lastElementId: string | null;
+  enteredAtMs: number;
+  latchedThisHover: boolean;
   lastClientY: number;
   lastPinch: boolean;
   lastStrikeById: Record<string, number>;
@@ -328,6 +330,8 @@ export class PhysicalInstrumentStage {
   private readonly videoElement: HTMLVideoElement;
   private readonly containerEl: HTMLElement;
   private readonly onManualTap?: (trigger: PhysicalTriggerSpec) => void;
+  private readonly onDoubleTap?: (trigger: PhysicalTriggerSpec, elementId: string) => void;
+  private readonly onHoldLatch?: (trigger: PhysicalTriggerSpec, elementId: string) => void;
 
   private preset: InstrumentPreset;
   private scale: ScaleName;
@@ -344,6 +348,8 @@ export class PhysicalInstrumentStage {
     scale: ScaleName;
     mirrored?: boolean;
     onManualTap?: (trigger: PhysicalTriggerSpec) => void;
+    onDoubleTap?: (trigger: PhysicalTriggerSpec, elementId: string) => void;
+    onHoldLatch?: (trigger: PhysicalTriggerSpec, elementId: string) => void;
   }) {
     this.stageElement = options.stageElement;
     this.videoElement = options.videoElement;
@@ -352,6 +358,8 @@ export class PhysicalInstrumentStage {
     this.scale = options.scale;
     this.mirrored = options.mirrored ?? true;
     this.onManualTap = options.onManualTap;
+    this.onDoubleTap = options.onDoubleTap;
+    this.onHoldLatch = options.onHoldLatch;
 
     this.renderInstrument();
   }
@@ -375,6 +383,13 @@ export class PhysicalInstrumentStage {
   public syncDjLoopState(activeLoop: 'off' | 'house' | 'trap'): void {
     this.domNodes.get('dj-loop-house')?.classList.toggle('is-loop-active', activeLoop === 'house');
     this.domNodes.get('dj-loop-trap')?.classList.toggle('is-loop-active', activeLoop === 'trap');
+  }
+
+  public syncLatchedElements(latchedIds: ReadonlySet<string>): void {
+    for (const [id, el] of this.domNodes.entries()) {
+      const latched = latchedIds.has(id);
+      el.classList.toggle('is-pad-latched', latched);
+    }
   }
 
   public applyGuidedState(guide: GuidedHudState): void {
@@ -468,6 +483,8 @@ export class PhysicalInstrumentStage {
 
         const prev: PhysicalHandState = this.handStates.get(key) ?? {
           lastElementId: null,
+          enteredAtMs: nowMs,
+          latchedThisHover: false,
           lastClientY: clientY,
           lastPinch: false,
           lastStrikeById: {},
@@ -476,6 +493,8 @@ export class PhysicalInstrumentStage {
         const hoveredId = hitEl ? hitEl.def.id : null;
         const enteredNew = hoveredId !== null && hoveredId !== prev.lastElementId;
         const downwardStrike = clientY - prev.lastClientY >= DOWNWARD_STRIKE_PX;
+        const enteredAtMs = enteredNew ? nowMs : hoveredId ? prev.enteredAtMs : nowMs;
+        let latchedThisHover = enteredNew || !hoveredId ? false : prev.latchedThisHover;
 
         if (hitEl && hoveredId) {
           hoveredSet.add(hoveredId);
@@ -491,10 +510,17 @@ export class PhysicalInstrumentStage {
               this.flashElement(hoveredId);
             }
           }
+
+          if (!latchedThisHover && nowMs - enteredAtMs >= 1000) {
+            latchedThisHover = true;
+            this.onHoldLatch?.(hitEl.def.trigger, hoveredId);
+          }
         }
 
         this.handStates.set(key, {
           lastElementId: hoveredId,
+          enteredAtMs,
+          latchedThisHover,
           lastClientY: clientY,
           lastPinch: false,
           lastStrikeById: prev.lastStrikeById,
@@ -562,11 +588,32 @@ export class PhysicalInstrumentStage {
     label.className = 'phys-pad-label';
     label.textContent = def.label;
 
+    let holdTimer: number | null = null;
+    const cancelHold = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+
     btn.append(sub, label);
     btn.addEventListener('pointerdown', (event) => {
       event.stopPropagation();
       this.flashElement(def.id);
       this.onManualTap?.(def.trigger);
+      cancelHold();
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        this.onHoldLatch?.(def.trigger, def.id);
+      }, 950);
+    });
+    btn.addEventListener('pointerup', cancelHold);
+    btn.addEventListener('pointerleave', cancelHold);
+    btn.addEventListener('pointercancel', cancelHold);
+    btn.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      cancelHold();
+      this.onDoubleTap?.(def.trigger, def.id);
     });
 
     this.domNodes.set(def.id, btn);

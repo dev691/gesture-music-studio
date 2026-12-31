@@ -20,8 +20,31 @@ export interface RadialMenuUpdateResult {
   activatedId: string | null;
 }
 
-const SLIDE_DWELL_MS = 600;
-const SLICE_COOLDOWN_MS = 700;
+const DOUBLE_TAP_WINDOW_MS = 1000;
+const SLICE_COOLDOWN_MS = 650;
+const TAP_DIP_THRESHOLD = 0.018;
+
+/**
+ * Pure finger-tap pulse detector for Radial Menu activation.
+ * Hovering never triggers; tapping the index finger down/inward twice selects an option.
+ */
+export function detectFingerTapEdge(
+  landmarks: readonly Point3D[],
+  prevTipY: number | null,
+  prevDown: boolean
+): { edgeDown: boolean; isDown: boolean; tipY: number | null } {
+  const tip = landmarks[8];
+  const pip = landmarks[6];
+  if (!tip || !pip) {
+    return { edgeDown: false, isDown: false, tipY: null };
+  }
+
+  const curledTap = tip.y >= pip.y - 0.008;
+  const rapidDip = prevTipY !== null && tip.y - prevTipY >= TAP_DIP_THRESHOLD;
+  const isDown = curledTap || rapidDip;
+  const edgeDown = isDown && !prevDown;
+  return { edgeDown, isDown, tipY: tip.y };
+}
 
 /**
  * Pure radial geometry helper: maps a cursor offset `(dx, dy)` from the wheel center
@@ -67,7 +90,10 @@ export class RadialMenuController {
   private nodeMap = new Map<string, HTMLElement>();
   private valueNodeMap = new Map<string, HTMLElement>();
   private hoveredId: string | null = null;
-  private hoverStartMs = 0;
+  private tapCount = 0;
+  private firstTapAtMs = 0;
+  private prevTipY: number | null = null;
+  private prevTapDown = false;
   private cooldownUntilMs = 0;
 
   constructor(options: {
@@ -104,7 +130,10 @@ export class RadialMenuController {
     this.isOpen = open;
     this.rootEl.hidden = !open;
     this.hoveredId = null;
-    this.hoverStartMs = 0;
+    this.tapCount = 0;
+    this.firstTapAtMs = 0;
+    this.prevTipY = null;
+    this.prevTapDown = false;
     this.clearHighlights();
   }
 
@@ -122,7 +151,10 @@ export class RadialMenuController {
   public update(frame: GestureFrame | null, nowMs = performance.now()): RadialMenuUpdateResult {
     if (!this.isOpen || !frame || !frame.isPresent || frame.landmarks.length < 21) {
       this.hoveredId = null;
-      this.hoverStartMs = 0;
+      this.tapCount = 0;
+      this.firstTapAtMs = 0;
+      this.prevTipY = null;
+      this.prevTapDown = false;
       this.clearHighlights();
       return { pointer: null, hoveredId: null, activatedId: null };
     }
@@ -138,9 +170,13 @@ export class RadialMenuController {
     );
     const activeHand = hands[0];
     const tip = activeHand?.landmarks[8] ?? activeHand?.landmarks[9];
-    if (!tip) {
+    if (!tip || !activeHand) {
       return { pointer: null, hoveredId: null, activatedId: null };
     }
+
+    const tap = detectFingerTapEdge(activeHand.landmarks, this.prevTipY, this.prevTapDown);
+    this.prevTipY = tap.tipY;
+    this.prevTapDown = tap.isDown;
 
     const localPt = this.projectToStage(tip, stageRect.width, stageRect.height);
     const clientX = stageRect.left + localPt.x;
@@ -151,7 +187,7 @@ export class RadialMenuController {
     const dx = clientX - centerX;
     const dy = clientY - centerY;
 
-    const outerRadius = Math.max(180, ringRect.width * 0.65);
+    const outerRadius = Math.max(210, ringRect.width * 0.65);
     const picked = pickRadialSliceIndex(dx, dy, this.items.length, 44, outerRadius);
 
     let nextHoveredId: string | null = null;
@@ -159,6 +195,17 @@ export class RadialMenuController {
       nextHoveredId = 'center-close';
     } else if (typeof picked === 'number' && this.items[picked]) {
       nextHoveredId = this.items[picked].id;
+    }
+
+    if (this.hoveredId !== nextHoveredId) {
+      this.hoveredId = nextHoveredId;
+      this.tapCount = 0;
+      this.firstTapAtMs = 0;
+    }
+
+    if (this.tapCount === 1 && nowMs - this.firstTapAtMs > DOUBLE_TAP_WINDOW_MS) {
+      this.tapCount = 0;
+      this.firstTapAtMs = 0;
     }
 
     this.clearHighlights();
@@ -169,8 +216,6 @@ export class RadialMenuController {
     }
 
     if (!nextHoveredId || nextHoveredId === 'center-close') {
-      this.hoveredId = nextHoveredId;
-      this.hoverStartMs = nowMs;
       return {
         pointer: { x: localPt.x, y: localPt.y, hoveredId: nextHoveredId, progress: 0 },
         hoveredId: nextHoveredId,
@@ -178,34 +223,39 @@ export class RadialMenuController {
       };
     }
 
-    if (this.hoveredId !== nextHoveredId) {
-      this.hoveredId = nextHoveredId;
-      this.hoverStartMs = nowMs;
-    }
-
     const inCooldown = nowMs < this.cooldownUntilMs;
-    const elapsed = Math.max(0, nowMs - this.hoverStartMs);
-    const progress = inCooldown ? 0 : Math.min(1, elapsed / SLIDE_DWELL_MS);
-
     let activatedId: string | null = null;
-    if (!inCooldown && progress >= 1) {
-      this.cooldownUntilMs = nowMs + SLICE_COOLDOWN_MS;
-      this.hoverStartMs = nowMs;
-      activatedId = nextHoveredId;
-      const item = this.items.find((i) => i.id === nextHoveredId);
-      const el = this.nodeMap.get(nextHoveredId);
-      if (el) {
-        el.classList.add('is-radial-triggered');
-        window.setTimeout(() => el.classList.remove('is-radial-triggered'), 220);
+
+    if (!inCooldown && tap.edgeDown) {
+      if (this.tapCount === 0) {
+        this.tapCount = 1;
+        this.firstTapAtMs = nowMs;
+      } else {
+        this.tapCount = 0;
+        this.firstTapAtMs = 0;
+        this.cooldownUntilMs = nowMs + SLICE_COOLDOWN_MS;
+        activatedId = nextHoveredId;
+        this.triggerItemById(nextHoveredId);
       }
-      item?.onActivate();
     }
+
+    const progress = activatedId ? 1 : this.tapCount === 1 ? 0.5 : 0;
 
     return {
       pointer: { x: localPt.x, y: localPt.y, hoveredId: nextHoveredId, progress },
       hoveredId: nextHoveredId,
       activatedId
     };
+  }
+
+  private triggerItemById(id: string): void {
+    const item = this.items.find((i) => i.id === id);
+    const el = this.nodeMap.get(id);
+    if (el) {
+      el.classList.add('is-radial-triggered');
+      window.setTimeout(() => el.classList.remove('is-radial-triggered'), 220);
+    }
+    item?.onActivate();
   }
 
   private renderSlices(): void {
@@ -239,7 +289,11 @@ export class RadialMenuController {
       btn.append(kicker, val);
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
-        item.onActivate();
+        btn.classList.add('is-radial-hover');
+      });
+      btn.addEventListener('dblclick', (event) => {
+        event.stopPropagation();
+        this.triggerItemById(item.id);
       });
 
       this.ringEl.appendChild(btn);

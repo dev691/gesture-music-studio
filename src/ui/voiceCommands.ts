@@ -8,7 +8,9 @@ export type VoiceCommandAction =
   | { type: 'volume-delta'; delta: number }
   | { type: 'music'; trackId: BackingTrackId }
   | { type: 'mirror-toggle' }
-  | { type: 'fullscreen-toggle' };
+  | { type: 'fullscreen-toggle' }
+  | { type: 'loop-activate' }
+  | { type: 'loop-stop' };
 
 /**
  * Pure transcript parser turning spoken commands into studio actions.
@@ -80,11 +82,41 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   }
 
   // Guided learning
-  if (text.includes('guide on') || text.includes('start guide')) {
+  if (
+    text.includes('guide on') ||
+    text.includes('start guide') ||
+    text.includes('enable guide') ||
+    text.includes('turn the guide on') ||
+    text.includes('turn on guide')
+  ) {
     return { type: 'guide', enabled: true };
   }
-  if (text.includes('guide off') || text.includes('stop guide')) {
+  if (
+    text.includes('guide off') ||
+    text.includes('stop guide') ||
+    text.includes('disable guide') ||
+    text.includes('turn the guide off') ||
+    text.includes('turn off guide')
+  ) {
     return { type: 'guide', enabled: false };
+  }
+
+  // Beat looper
+  if (
+    text.includes('stop loop') ||
+    text.includes('clear loop') ||
+    text.includes('stop beat') ||
+    text.includes('clear beat')
+  ) {
+    return { type: 'loop-stop' };
+  }
+  if (
+    text.includes('record beat') ||
+    text.includes('start loop') ||
+    text.includes('loop beat') ||
+    text.includes('keep the beat')
+  ) {
+    return { type: 'loop-activate' };
   }
 
   // Volume
