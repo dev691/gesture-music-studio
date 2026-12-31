@@ -1,0 +1,583 @@
+import * as Tone from 'tone';
+import type {
+  AudioStatus,
+  GestureFrame,
+  InstrumentPreset,
+  PitchMode,
+  ScaleName,
+  SynthConfig,
+} from '../shared/contracts';
+import {
+  clamp01,
+  mapPaceToBpm,
+  mapPitchToFrequency,
+  mapToneToCutoffHz,
+} from './scales';
+
+const RAMP_TIME_SEC = 0.05;
+const REVERB_WET_MIN = 0.12;
+const REVERB_WET_MAX = 0.48;
+const ARP_RATIO_PATTERN = [1, 1.5, 2, 1.5] as const;
+
+type PolyVoiceSynth = Tone.PolySynth<Tone.Synth> | Tone.PolySynth<Tone.FMSynth>;
+type GlideVoiceSynth = Tone.Synth | Tone.FMSynth | Tone.MonoSynth;
+
+interface PresetVoicePair {
+  poly: PolyVoiceSynth | Tone.MonoSynth;
+  glide: GlideVoiceSynth;
+}
+
+const DEFAULT_CONFIG: SynthConfig = {
+  preset: 'warm-pad',
+  scale: 'minor-pentatonic',
+  pitchMode: 'quantized',
+  arpeggioPulse: false,
+};
+
+/**
+ * Real-time Tone.js synthesis engine driven by normalized hand GestureFrame controls.
+ * Routes all presets through a safe mobile master chain:
+ * Lowpass Filter -> Convolution Reverb -> Limiter (-2 dB) -> Destination.
+ */
+export class SynthEngine {
+  private config: SynthConfig;
+  private isAudioReady = false;
+  private isPlaying = false;
+  private disposed = false;
+
+  private masterFilter: Tone.Filter | null = null;
+  private reverb: Tone.Reverb | null = null;
+  private limiter: Tone.Limiter | null = null;
+  private voices: Record<InstrumentPreset, PresetVoicePair> | null = null;
+  private arpLoop: Tone.Loop | null = null;
+
+  private activeQuantizedNote: string | null = null;
+  private isGlideVoiceActive = false;
+  private arpStepIndex = 0;
+
+  private currentNoteLabel = 'C4';
+  private currentFrequencyHz = 261.6255653005986;
+  private currentBpm = 120;
+  private currentCutoffHz = 1800;
+  private currentVelocity = 0.78;
+
+  constructor(initialConfig: Partial<SynthConfig> = {}) {
+    this.config = { ...DEFAULT_CONFIG, ...initialConfig };
+  }
+
+  /**
+   * Returns a shallow copy of the current synthesizer configuration.
+   */
+  public getConfig(): SynthConfig {
+    return { ...this.config };
+  }
+
+  /**
+   * Updates one or more synthesizer configuration fields safely.
+   */
+  public setConfig(partial: Partial<SynthConfig>): void {
+    const presetChanged = partial.preset !== undefined && partial.preset !== this.config.preset;
+    const pitchModeChanged =
+      partial.pitchMode !== undefined && partial.pitchMode !== this.config.pitchMode;
+    const arpDisabled = partial.arpeggioPulse === false && this.config.arpeggioPulse;
+
+    if (presetChanged || pitchModeChanged) {
+      this.releaseAll();
+    } else if (arpDisabled) {
+      this.stopArpLoop();
+    }
+
+    this.config = { ...this.config, ...partial };
+  }
+
+  public setPreset(preset: InstrumentPreset): void {
+    this.setConfig({ preset });
+  }
+
+  public setScale(scale: ScaleName): void {
+    this.setConfig({ scale });
+  }
+
+  public setPitchMode(pitchMode: PitchMode): void {
+    this.setConfig({ pitchMode });
+  }
+
+  public setArpeggioPulse(arpeggioPulse: boolean): void {
+    this.setConfig({ arpeggioPulse });
+  }
+
+  /**
+   * Unlocks Web Audio on iOS Safari / Android Chrome inside a user gesture
+   * and initializes the Tone.js master DSP chain and instrument voices.
+   */
+  public async unlockAudio(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+
+    await Tone.start();
+    const context = Tone.getContext();
+    if (context.state !== 'running') {
+      await context.resume();
+    }
+
+    this.ensureAudioGraph();
+    if (this.reverb) {
+      await this.reverb.ready;
+    }
+
+    this.isAudioReady = true;
+  }
+
+  /**
+   * Processes a GestureFrame at frame rate, smoothly ramping DSP parameters
+   * and triggering, gliding, pulsing, or releasing notes.
+   */
+  public updateFromGesture(frame: GestureFrame): AudioStatus {
+    const { frequencyHz, noteLabel } = mapPitchToFrequency(
+      frame.pitchNorm,
+      this.config.scale,
+      this.config.pitchMode,
+      frame.activeFingerIndex,
+    );
+    const bpm = mapPaceToBpm(frame.paceNorm);
+    const cutoffHz = mapToneToCutoffHz(frame.toneNorm);
+    const toneNorm = clamp01(frame.toneNorm);
+
+    this.currentFrequencyHz = frequencyHz;
+    this.currentNoteLabel = noteLabel;
+    this.currentBpm = bpm;
+    this.currentCutoffHz = cutoffHz;
+    this.currentVelocity = this.computeVelocity(frame.pinchRatio);
+
+    if (!this.isAudioReady || this.disposed || !this.masterFilter || !this.reverb) {
+      return this.getStatus();
+    }
+
+    const reverbWet = REVERB_WET_MIN + toneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
+    this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
+    this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
+    Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
+    this.applyTimbreModulation(toneNorm, cutoffHz);
+
+    if (!frame.isPresent || !frame.triggerActive) {
+      if (this.isPlaying) {
+        this.releaseAll();
+      }
+      return this.getStatus();
+    }
+
+    if (this.config.arpeggioPulse) {
+      this.releaseSustainedVoices();
+      this.ensureArpLoopStarted();
+      this.isPlaying = true;
+      return this.getStatus();
+    }
+
+    this.stopArpLoop();
+
+    if (this.config.pitchMode === 'glide') {
+      this.driveGlideVoice(frequencyHz);
+    } else {
+      this.driveQuantizedVoice(noteLabel);
+    }
+
+    this.isPlaying = true;
+    return this.getStatus();
+  }
+
+  /**
+   * Drives the synth engine from the fallback touch pad or manual UI triggers.
+   */
+  public triggerManualNote(
+    pitchNorm: number,
+    paceNorm: number,
+    toneNorm: number,
+    active: boolean,
+    activeFingerIndex: 0 | 1 | 2 | 3 | 4 = 1,
+  ): AudioStatus {
+    const syntheticFrame: GestureFrame = {
+      isPresent: active,
+      handedness: 'Right',
+      landmarks: [],
+      triggerActive: active,
+      pinchRatio: 0.25,
+      activeFingerIndex,
+      pitchNorm,
+      paceNorm,
+      toneNorm,
+      timestampMs: Date.now(),
+    };
+
+    return this.updateFromGesture(syntheticFrame);
+  }
+
+  /**
+   * Immediately stops any arpeggio loop and releases all active voices cleanly.
+   */
+  public releaseAll(): void {
+    this.stopArpLoop();
+    this.releaseSustainedVoices();
+    this.isPlaying = false;
+  }
+
+  /**
+   * Returns the latest AudioStatus snapshot for UI meters and readouts.
+   */
+  public getStatus(): AudioStatus {
+    return {
+      isAudioReady: this.isAudioReady,
+      isPlaying: this.isPlaying,
+      currentNoteLabel: this.currentNoteLabel,
+      frequencyHz: this.currentFrequencyHz,
+      bpm: this.currentBpm,
+      cutoffHz: this.currentCutoffHz,
+    };
+  }
+
+  /**
+   * Releases all voices and disposes every Tone.js node and scheduled loop.
+   */
+  public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+
+    this.releaseAll();
+
+    if (this.arpLoop) {
+      this.arpLoop.dispose();
+      this.arpLoop = null;
+    }
+
+    if (this.voices) {
+      const uniqueNodes = new Set<Tone.ToneAudioNode>();
+      for (const pair of Object.values(this.voices)) {
+        uniqueNodes.add(pair.poly);
+        uniqueNodes.add(pair.glide);
+      }
+      uniqueNodes.forEach((node) => node.dispose());
+      this.voices = null;
+    }
+
+    this.masterFilter?.dispose();
+    this.masterFilter = null;
+
+    this.reverb?.dispose();
+    this.reverb = null;
+
+    this.limiter?.dispose();
+    this.limiter = null;
+
+    this.isAudioReady = false;
+    this.isPlaying = false;
+    this.disposed = true;
+  }
+
+  private ensureAudioGraph(): void {
+    if (this.voices && this.masterFilter && this.reverb && this.limiter) {
+      return;
+    }
+
+    this.limiter = new Tone.Limiter(-2).connect(Tone.getDestination());
+    this.reverb = new Tone.Reverb({
+      decay: 2.2,
+      preDelay: 0.02,
+      wet: 0.24,
+    }).connect(this.limiter);
+    this.masterFilter = new Tone.Filter({
+      frequency: this.currentCutoffHz,
+      type: 'lowpass',
+      rolloff: -12,
+      Q: 1.1,
+    }).connect(this.reverb);
+
+    const warmPadPoly = new Tone.PolySynth({
+      voice: Tone.Synth,
+      maxPolyphony: 8,
+      options: {
+        oscillator: {
+          type: 'fatsawtooth',
+          count: 3,
+          spread: 24,
+        },
+        envelope: {
+          attack: 0.24,
+          decay: 0.45,
+          sustain: 0.72,
+          release: 1.2,
+        },
+      },
+    }).connect(this.masterFilter);
+    warmPadPoly.volume.value = -8;
+
+    const warmPadGlide = new Tone.Synth({
+      oscillator: {
+        type: 'fatsawtooth',
+        count: 3,
+        spread: 20,
+      },
+      envelope: {
+        attack: 0.22,
+        decay: 0.4,
+        sustain: 0.72,
+        release: 1.0,
+      },
+      portamento: 0.05,
+    }).connect(this.masterFilter);
+    warmPadGlide.volume.value = -8;
+
+    const electricPianoPoly = new Tone.PolySynth({
+      voice: Tone.FMSynth,
+      maxPolyphony: 8,
+      options: {
+        harmonicity: 3.01,
+        modulationIndex: 6,
+        oscillator: { type: 'sine' },
+        envelope: {
+          attack: 0.012,
+          decay: 0.5,
+          sustain: 0.35,
+          release: 0.65,
+        },
+        modulation: { type: 'sine' },
+        modulationEnvelope: {
+          attack: 0.01,
+          decay: 0.35,
+          sustain: 0.15,
+          release: 0.4,
+        },
+      },
+    }).connect(this.masterFilter);
+    electricPianoPoly.volume.value = -6;
+
+    const electricPianoGlide = new Tone.FMSynth({
+      harmonicity: 3.01,
+      modulationIndex: 6,
+      oscillator: { type: 'sine' },
+      envelope: {
+        attack: 0.012,
+        decay: 0.5,
+        sustain: 0.35,
+        release: 0.65,
+      },
+      modulation: { type: 'sine' },
+      modulationEnvelope: {
+        attack: 0.01,
+        decay: 0.35,
+        sustain: 0.15,
+        release: 0.4,
+      },
+      portamento: 0.04,
+    }).connect(this.masterFilter);
+    electricPianoGlide.volume.value = -6;
+
+    const pluckedHarpPoly = new Tone.PolySynth({
+      voice: Tone.Synth,
+      maxPolyphony: 10,
+      options: {
+        oscillator: { type: 'triangle4' },
+        envelope: {
+          attack: 0.005,
+          decay: 0.65,
+          sustain: 0.08,
+          release: 0.85,
+        },
+      },
+    }).connect(this.masterFilter);
+    pluckedHarpPoly.volume.value = -5;
+
+    const pluckedHarpGlide = new Tone.Synth({
+      oscillator: { type: 'triangle4' },
+      envelope: {
+        attack: 0.005,
+        decay: 0.65,
+        sustain: 0.08,
+        release: 0.85,
+      },
+      portamento: 0.03,
+    }).connect(this.masterFilter);
+    pluckedHarpGlide.volume.value = -5;
+
+    const bassLeadMono = new Tone.MonoSynth({
+      oscillator: { type: 'sawtooth' },
+      filter: {
+        Q: 2.5,
+        type: 'lowpass',
+        rolloff: -24,
+      },
+      envelope: {
+        attack: 0.015,
+        decay: 0.25,
+        sustain: 0.65,
+        release: 0.35,
+      },
+      filterEnvelope: {
+        attack: 0.01,
+        decay: 0.22,
+        sustain: 0.4,
+        release: 0.3,
+        baseFrequency: 180,
+        octaves: 3.2,
+      },
+      portamento: 0.04,
+    }).connect(this.masterFilter);
+    bassLeadMono.volume.value = -7;
+
+    this.voices = {
+      'warm-pad': { poly: warmPadPoly, glide: warmPadGlide },
+      'electric-piano': { poly: electricPianoPoly, glide: electricPianoGlide },
+      'plucked-harp': { poly: pluckedHarpPoly, glide: pluckedHarpGlide },
+      'bass-lead': { poly: bassLeadMono, glide: bassLeadMono },
+    };
+
+    this.arpLoop = new Tone.Loop((time) => {
+      this.onArpTick(time);
+    }, '8n');
+  }
+
+  private getActivePair(): PresetVoicePair | null {
+    return this.voices ? this.voices[this.config.preset] : null;
+  }
+
+  private applyTimbreModulation(toneNorm: number, cutoffHz: number): void {
+    const pair = this.getActivePair();
+    if (!pair) {
+      return;
+    }
+
+    if (this.config.preset === 'bass-lead' && pair.glide instanceof Tone.MonoSynth) {
+      pair.glide.filter.frequency.rampTo(Math.max(180, cutoffHz * 0.85), RAMP_TIME_SEC);
+    } else if (this.config.preset === 'electric-piano' && pair.glide instanceof Tone.FMSynth) {
+      pair.glide.modulationIndex.factor.rampTo(3 + toneNorm * 9, RAMP_TIME_SEC);
+    }
+  }
+
+  private driveQuantizedVoice(noteLabel: string): void {
+    const pair = this.getActivePair();
+    if (!pair) {
+      return;
+    }
+
+    // Ensure glide voice is silenced when returning to quantized mode
+    if (this.isGlideVoiceActive) {
+      pair.glide.triggerRelease(Tone.now());
+      this.isGlideVoiceActive = false;
+    }
+
+    const now = Tone.now();
+    if (pair.poly instanceof Tone.MonoSynth) {
+      if (this.activeQuantizedNote === null) {
+        pair.poly.triggerAttack(noteLabel, now, this.currentVelocity);
+        this.activeQuantizedNote = noteLabel;
+      } else if (this.activeQuantizedNote !== noteLabel) {
+        pair.poly.setNote(noteLabel, now);
+        this.activeQuantizedNote = noteLabel;
+      }
+      return;
+    }
+
+    if (this.activeQuantizedNote === null) {
+      pair.poly.triggerAttack(noteLabel, now, this.currentVelocity);
+      this.activeQuantizedNote = noteLabel;
+    } else if (this.activeQuantizedNote !== noteLabel) {
+      pair.poly.triggerRelease(this.activeQuantizedNote, now);
+      pair.poly.triggerAttack(noteLabel, now, this.currentVelocity);
+      this.activeQuantizedNote = noteLabel;
+    }
+  }
+
+  private driveGlideVoice(frequencyHz: number): void {
+    const pair = this.getActivePair();
+    if (!pair) {
+      return;
+    }
+
+    if (this.activeQuantizedNote !== null) {
+      if (pair.poly instanceof Tone.MonoSynth) {
+        // MonoSynth shares poly and glide instances; transition seamlessly
+        this.activeQuantizedNote = null;
+        this.isGlideVoiceActive = true;
+      } else {
+        pair.poly.triggerRelease(this.activeQuantizedNote, Tone.now());
+        this.activeQuantizedNote = null;
+      }
+    }
+
+    const now = Tone.now();
+    if (!this.isGlideVoiceActive) {
+      pair.glide.triggerAttack(frequencyHz, now, this.currentVelocity);
+      this.isGlideVoiceActive = true;
+    } else {
+      pair.glide.frequency.rampTo(frequencyHz, RAMP_TIME_SEC);
+    }
+  }
+
+  private ensureArpLoopStarted(): void {
+    if (!this.arpLoop) {
+      return;
+    }
+
+    const transport = Tone.getTransport();
+    if (transport.state !== 'started') {
+      transport.start();
+    }
+    if (this.arpLoop.state !== 'started') {
+      this.arpStepIndex = 0;
+      this.arpLoop.start(0);
+    }
+  }
+
+  private stopArpLoop(): void {
+    if (this.arpLoop && this.arpLoop.state === 'started') {
+      this.arpLoop.stop(0);
+    }
+    this.arpStepIndex = 0;
+  }
+
+  private onArpTick(time: number): void {
+    const pair = this.getActivePair();
+    if (!pair || !this.isPlaying) {
+      return;
+    }
+
+    const ratio = ARP_RATIO_PATTERN[this.arpStepIndex % ARP_RATIO_PATTERN.length];
+    this.arpStepIndex = (this.arpStepIndex + 1) % ARP_RATIO_PATTERN.length;
+    const stepFrequencyHz = this.currentFrequencyHz * ratio;
+
+    pair.poly.triggerAttackRelease(stepFrequencyHz, '16n', time, this.currentVelocity);
+  }
+
+  private releaseSustainedVoices(): void {
+    if (!this.voices) {
+      this.activeQuantizedNote = null;
+      this.isGlideVoiceActive = false;
+      return;
+    }
+
+    const now = Tone.now();
+    for (const pair of Object.values(this.voices)) {
+      if (pair.poly instanceof Tone.MonoSynth) {
+        pair.poly.triggerRelease(now);
+      } else {
+        pair.poly.releaseAll(now);
+      }
+      if (!(pair.glide instanceof Tone.MonoSynth)) {
+        pair.glide.triggerRelease(now);
+      }
+    }
+
+    this.activeQuantizedNote = null;
+    this.isGlideVoiceActive = false;
+  }
+
+  private computeVelocity(pinchRatio: number): number {
+    if (!Number.isFinite(pinchRatio)) {
+      return 0.78;
+    }
+    const tightness = 1 - clamp01(pinchRatio);
+    return 0.55 + tightness * 0.38;
+  }
+}
+
+export { SynthEngine as GestureSynthEngine };

@@ -1,0 +1,20 @@
+{
+  "name": "Gesture Music Studio",
+  "short_name": "GestureMusic",
+  "description": "Cross-platform hand-gesture musical instrument with real-time pitch, pace, and tone control.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0c12",
+  "theme_color": "#0a0c12",
+  "categories": ["music", "entertainment", "utilities"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

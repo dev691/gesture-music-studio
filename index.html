@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0a0c12" />
+    <meta
+      name="description"
+      content="Cross-platform hand-gesture musical instrument with real-time pitch, pace, and tone control."
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="Gesture Music" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <title>Gesture Music Studio</title>
+  </head>
+  <body>
+    <div class="studio-shell">
+      <header class="studio-header">
+        <div class="brand-group">
+          <img
+            src="./icon.svg"
+            alt=""
+            class="brand-icon"
+            width="34"
+            height="34"
+            aria-hidden="true"
+          />
+          <div class="brand-text">
+            <h1 class="brand-title">Gesture Music Studio</h1>
+            <p class="brand-subtitle">Spatial Hand Synth</p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <span
+            id="status-pill"
+            class="status-pill"
+            data-state="idle"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">Standby</span>
+          </span>
+
+          <button
+            id="flip-camera-btn"
+            type="button"
+            class="btn btn-secondary"
+            aria-label="Flip camera between front and rear"
+            title="Switch Camera (Front / Rear)"
+          >
+            <svg
+              class="btn-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+              <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5" />
+              <circle cx="12" cy="12" r="3" />
+              <path d="m18 22-3-3 3-3" />
+              <path d="m6 2 3 3-3 3" />
+            </svg>
+            <span class="btn-label-mobile-hide">Flip</span>
+          </button>
+
+          <button
+            id="toggle-studio-btn"
+            type="button"
+            class="btn btn-primary"
+            aria-pressed="false"
+          >
+            <span id="toggle-studio-label">Start Camera + Audio</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="studio-main">
+        <!-- Main Stage: Video + Canvas Overlay + Telemetry HUD -->
+        <section class="stage-panel" aria-label="Gesture Performance Stage">
+          <div class="stage-viewport" id="stage-viewport">
+            <video
+              id="camera-video"
+              class="camera-video is-mirrored"
+              playsinline
+              muted
+              autoplay
+            ></video>
+            <canvas
+              id="gesture-canvas"
+              class="gesture-canvas"
+              aria-label="Hand tracking skeleton and telemetry overlay"
+            ></canvas>
+
+            <div class="stage-badge-row">
+              <div
+                id="note-badge"
+                class="note-badge"
+                data-playing="false"
+                aria-live="polite"
+              >
+                <span class="note-badge-dot" aria-hidden="true"></span>
+                <span id="note-label" class="note-label">--</span>
+                <span id="note-freq" class="note-freq">0 Hz</span>
+                <span class="note-divider" aria-hidden="true">•</span>
+                <span id="finger-label" class="finger-label">Pinch Ready</span>
+              </div>
+
+              <div id="handedness-pill" class="handedness-pill" hidden>
+                <span id="handedness-label">Hand</span>
+              </div>
+            </div>
+
+            <div id="stage-placeholder" class="stage-placeholder">
+              <div class="placeholder-card">
+                <p class="placeholder-title">Camera &amp; Audio Standby</p>
+                <p class="placeholder-desc">
+                  Press <strong>Start Camera + Audio</strong> to play with hand
+                  gestures, or touch the <strong>Play Pad</strong> anytime for
+                  camera-free synth control.
+                </p>
+              </div>
+            </div>
+
+            <div
+              id="stage-error"
+              class="stage-error"
+              role="alert"
+              hidden
+            ></div>
+          </div>
+
+          <!-- Live HUD Meters -->
+          <div class="hud-meters" aria-label="Live Audio Parameters">
+            <div class="hud-meter-card">
+              <div class="hud-meter-head">
+                <span class="hud-meter-title">Pitch</span>
+                <span id="hud-pitch-value" class="hud-meter-value">--</span>
+              </div>
+              <div class="hud-bar-track" aria-hidden="true">
+                <div
+                  id="hud-pitch-bar"
+                  class="hud-bar-fill hud-bar-pitch"
+                ></div>
+              </div>
+            </div>
+
+            <div class="hud-meter-card">
+              <div class="hud-meter-head">
+                <span class="hud-meter-title">Pace (BPM)</span>
+                <span id="hud-pace-value" class="hud-meter-value">90 BPM</span>
+              </div>
+              <div class="hud-bar-track" aria-hidden="true">
+                <div
+                  id="hud-pace-bar"
+                  class="hud-bar-fill hud-bar-pace"
+                ></div>
+              </div>
+            </div>
+
+            <div class="hud-meter-card">
+              <div class="hud-meter-head">
+                <span class="hud-meter-title">Tone (Hz)</span>
+                <span id="hud-tone-value" class="hud-meter-value">1200 Hz</span>
+              </div>
+              <div class="hud-bar-track" aria-hidden="true">
+                <div
+                  id="hud-tone-bar"
+                  class="hud-bar-fill hud-bar-tone"
+                ></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Controls Panel: Synth Rack + Touch Pad + Gesture Legend -->
+        <aside class="controls-panel" aria-label="Synth Controls and Touch Pad">
+          <section class="rack-card" aria-labelledby="synth-rack-heading">
+            <div class="rack-card-header">
+              <h2 id="synth-rack-heading" class="rack-title">Synth Engine</h2>
+              <span class="rack-tag">Tone.js</span>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field">
+                <label for="preset-select" class="field-label">
+                  Instrument Preset
+                </label>
+                <select id="preset-select" class="field-select">
+                  <option value="warm-pad">Warm Pad</option>
+                  <option value="electric-piano">Electric Piano</option>
+                  <option value="plucked-harp">Plucked Harp</option>
+                  <option value="bass-lead">Bass Lead</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="scale-select" class="field-label">
+                  Musical Scale
+                </label>
+                <select id="scale-select" class="field-select">
+                  <option value="minor-pentatonic">Minor Pentatonic</option>
+                  <option value="major-pentatonic">Major Pentatonic</option>
+                  <option value="major">Major (Ionian)</option>
+                  <option value="dorian">Dorian</option>
+                  <option value="chromatic">Chromatic</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <span class="field-label" id="pitch-mode-label">Pitch Mode</span>
+                <div
+                  class="segmented-control"
+                  role="radiogroup"
+                  aria-labelledby="pitch-mode-label"
+                >
+                  <button
+                    type="button"
+                    class="segment-btn is-active"
+                    data-pitch-mode="quantized"
+                    aria-checked="true"
+                    role="radio"
+                  >
+                    Quantized
+                  </button>
+                  <button
+                    type="button"
+                    class="segment-btn"
+                    data-pitch-mode="glide"
+                    aria-checked="false"
+                    role="radio"
+                  >
+                    Theremin Glide
+                  </button>
+                </div>
+              </div>
+
+              <div class="field field-row">
+                <div class="switch-row">
+                  <label for="arp-toggle" class="switch-label-group">
+                    <span class="field-label">Pulse / Arpeggio</span>
+                    <span class="field-hint">Hand speed modulates BPM</span>
+                  </label>
+                  <input
+                    id="arp-toggle"
+                    type="checkbox"
+                    class="studio-switch"
+                    checked
+                  />
+                </div>
+              </div>
+
+              <div class="field field-full">
+                <label for="facing-select" class="field-label">
+                  Camera Facing Mode
+                </label>
+                <select id="facing-select" class="field-select">
+                  <option value="user">Front / User (Mirrored)</option>
+                  <option value="environment">Rear / Environment</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- Interactive Touch / Mouse Play Pad -->
+          <section class="rack-card" aria-labelledby="touch-pad-heading">
+            <div class="rack-card-header">
+              <h2 id="touch-pad-heading" class="rack-title">
+                Touch / Mouse Play Pad
+              </h2>
+              <span class="rack-tag">No Camera Needed</span>
+            </div>
+            <div
+              id="touch-pad"
+              class="touch-pad"
+              tabindex="0"
+              role="application"
+              aria-label="Interactive synth pad. Drag vertically for pitch, horizontally for tone, move faster for pace."
+            >
+              <canvas id="touch-pad-canvas" class="touch-pad-canvas"></canvas>
+              <div class="touch-pad-overlay">
+                <span class="pad-axis pad-axis-top">Pitch High</span>
+                <span class="pad-axis pad-axis-bottom">Pitch Low</span>
+                <span class="pad-axis pad-axis-left">Tone Dark</span>
+                <span class="pad-axis pad-axis-right">Tone Bright</span>
+                <p id="touch-pad-hint" class="touch-pad-hint">
+                  Press &amp; drag (or hold Space + Arrow keys) to play
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Gesture Legend Card -->
+          <section class="rack-card legend-card" aria-labelledby="legend-heading">
+            <div class="rack-card-header">
+              <h2 id="legend-heading" class="rack-title">Gesture Legend</h2>
+              <span class="rack-tag">21 Landmarks</span>
+            </div>
+            <ul class="legend-list">
+              <li class="legend-item">
+                <span class="legend-dot legend-dot-pitch" aria-hidden="true"></span>
+                <div>
+                  <strong>Hand Height</strong>
+                  <span>Controls Pitch (Low to High)</span>
+                </div>
+              </li>
+              <li class="legend-item">
+                <span class="legend-dot legend-dot-pace" aria-hidden="true"></span>
+                <div>
+                  <strong>Hand Speed</strong>
+                  <span>Controls Pace (BPM Pulse Rate)</span>
+                </div>
+              </li>
+              <li class="legend-item">
+                <span class="legend-dot legend-dot-tone" aria-hidden="true"></span>
+                <div>
+                  <strong>Palm Openness</strong>
+                  <span>Controls Tone (Filter Cutoff Hz)</span>
+                </div>
+              </li>
+              <li class="legend-item">
+                <span class="legend-dot legend-dot-pinch" aria-hidden="true"></span>
+                <div>
+                  <strong>Finger Pinch</strong>
+                  <span>Thumb + Finger triggers &amp; holds notes</span>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
