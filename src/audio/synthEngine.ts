@@ -3,6 +3,7 @@ import type {
   AudioStatus,
   GestureFrame,
   InstrumentPreset,
+  PhysicalTriggerSpec,
   PitchMode,
   ScaleName,
   SynthConfig,
@@ -62,7 +63,7 @@ export class SynthEngine {
   private masterFilter: Tone.Filter | null = null;
   private reverb: Tone.Reverb | null = null;
   private limiter: Tone.Limiter | null = null;
-  private voices: Record<Exclude<InstrumentPreset, 'drum-kit'>, PresetVoicePair> | null = null;
+  private voices: Record<'warm-pad' | 'electric-piano' | 'plucked-harp' | 'bass-lead', PresetVoicePair> | null = null;
   private drumKit: DrumKitRig | null = null;
   private arpLoop: Tone.Loop | null = null;
 
@@ -200,7 +201,7 @@ export class SynthEngine {
     const bpm = mapPaceToBpm(combinedPaceNorm);
     const cutoffHz = mapToneToCutoffHz(combinedToneNorm);
 
-    if (this.config.preset === 'drum-kit') {
+    if (this.config.preset === 'drum-kit' || this.config.preset === 'drum-jazz') {
       return this.updateDrumKitFromGesture(
         allHands,
         triggeringHands,
@@ -288,6 +289,68 @@ export class SynthEngine {
     };
 
     return this.updateFromGesture(syntheticFrame);
+  }
+
+  /**
+   * Plays one or more physical on-screen instrument strikes (specific piano keys,
+   * harp strings, bass frets, chord pads, or drum pieces) simultaneously.
+   */
+  public triggerPhysicalStrikes(
+    strikes: PhysicalTriggerSpec[],
+    expression?: { paceNorm: number; toneNorm: number },
+  ): AudioStatus {
+    const paceNorm = clamp01(expression?.paceNorm ?? 0.4);
+    const toneNorm = clamp01(expression?.toneNorm ?? 0.6);
+    const bpm = mapPaceToBpm(paceNorm);
+    const cutoffHz = mapToneToCutoffHz(toneNorm);
+
+    this.currentBpm = bpm;
+    this.currentCutoffHz = cutoffHz;
+
+    if (this.isAudioReady && !this.disposed && this.masterFilter && this.reverb) {
+      const reverbWet = REVERB_WET_MIN + toneNorm * (REVERB_WET_MAX - REVERB_WET_MIN);
+      this.masterFilter.frequency.rampTo(cutoffHz, RAMP_TIME_SEC);
+      this.reverb.wet.rampTo(reverbWet, RAMP_TIME_SEC);
+      Tone.getTransport().bpm.rampTo(bpm, RAMP_TIME_SEC);
+    }
+
+    if (strikes.length === 0) {
+      return this.getStatus();
+    }
+
+    const labels: string[] = [];
+    let latestFreqHz = this.currentFrequencyHz;
+    const now = Tone.now();
+    const canPlay =
+      this.isAudioReady && !this.disposed && this.isContextRunning() && this.voices && this.drumKit;
+
+    for (const strike of strikes) {
+      labels.push(strike.label);
+      if (strike.kind === 'drum') {
+        latestFreqHz = strike.pitchHz;
+        if (canPlay) {
+          const piece: DrumPiece =
+            strike.piece === 'crash' || strike.piece === 'ride' ? 'hihat' : strike.piece;
+          this.triggerDrumHit(piece, strike.pitchHz, now, 0.9);
+        }
+      } else {
+        latestFreqHz = strike.frequencyHz;
+        if (canPlay && this.voices) {
+          const pair = this.voices[strike.preset];
+          const duration = strike.preset === 'warm-pad' ? '2n' : '4n';
+          if (pair.poly instanceof Tone.MonoSynth) {
+            pair.poly.triggerAttackRelease(strike.notes[0] ?? 'C2', duration, now, 0.85);
+          } else {
+            pair.poly.triggerAttackRelease(strike.notes, duration, now, 0.8);
+          }
+        }
+      }
+    }
+
+    this.currentFrequencyHz = latestFreqHz;
+    this.currentNoteLabel = labels.join(' + ');
+    this.isPlaying = true;
+    return this.getStatus();
   }
 
   /**
@@ -682,7 +745,11 @@ export class SynthEngine {
   }
 
   private getActivePair(): PresetVoicePair | null {
-    if (!this.voices || this.config.preset === 'drum-kit') {
+    if (
+      !this.voices ||
+      this.config.preset === 'drum-kit' ||
+      this.config.preset === 'drum-jazz'
+    ) {
       return null;
     }
     return this.voices[this.config.preset];

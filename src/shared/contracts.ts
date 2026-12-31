@@ -37,11 +37,12 @@ export interface GestureFrame {
 }
 
 export type InstrumentPreset =
-  | 'warm-pad'
+  | 'drum-jazz'
+  | 'drum-kit'
   | 'electric-piano'
   | 'plucked-harp'
   | 'bass-lead'
-  | 'drum-kit';
+  | 'warm-pad';
 
 export type ScaleName =
   | 'minor-pentatonic'
@@ -51,6 +52,10 @@ export type ScaleName =
   | 'chromatic';
 
 export type PitchMode = 'quantized' | 'glide';
+
+export type PhysicalTriggerSpec =
+  | { kind: 'drum'; piece: 'kick' | 'snare' | 'tom' | 'hihat' | 'crash' | 'ride'; pitchHz: number; label: string }
+  | { kind: 'note'; preset: 'electric-piano' | 'plucked-harp' | 'bass-lead' | 'warm-pad'; notes: string[]; frequencyHz: number; label: string };
 
 export type StageMode = 'vr-stage' | 'air-synth';
 

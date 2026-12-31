@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildPhysicalElements } from '../src/ui/physicalStage';
 import {
   evaluateHandZoneStrike,
   findZoneAtPoint,
@@ -63,5 +64,14 @@ describe('vrInstruments hit detection', () => {
     );
     expect(pinchAfterCooldown.strike?.zoneId).toBe('jazz-piano');
     expect(pinchAfterCooldown.strike?.pitchNorm).toBeGreaterThan(0.75);
+  });
+
+  it('builds physical instrument layouts for every preset', () => {
+    expect(buildPhysicalElements('drum-jazz', 'dorian').length).toBe(8);
+    expect(buildPhysicalElements('drum-kit', 'dorian').length).toBe(6);
+    expect(buildPhysicalElements('electric-piano', 'major').length).toBe(8);
+    expect(buildPhysicalElements('plucked-harp', 'minor-pentatonic').length).toBe(8);
+    expect(buildPhysicalElements('bass-lead', 'dorian').length).toBe(6);
+    expect(buildPhysicalElements('warm-pad', 'major-pentatonic').length).toBe(6);
   });
 });

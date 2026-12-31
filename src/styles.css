@@ -100,7 +100,7 @@ button {
 
 .gesture-canvas {
   pointer-events: none;
-  z-index: 3;
+  z-index: 4;
 }
 
 /* Top Floating Stack: Header + Air-Touch Setting Tiles */
@@ -273,16 +273,16 @@ button {
   color: var(--accent-cyan);
 }
 
-/* On-Screen Gesture-Controllable Setting Tiles */
+/* On-Screen Gesture-Controllable Setting Tiles (5 tiles) */
 .air-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
 }
 
-@media (min-width: 780px) {
+@media (min-width: 720px) {
   .air-controls {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -351,152 +351,278 @@ button {
   max-width: 100%;
 }
 
-/* Visible On-Screen AR/VR Instrument Hit Zones */
-.vr-stage {
+/* ==========================================================================
+   Dynamic Physical On-Screen Instrument Stage
+   ========================================================================== */
+.physical-stage {
   position: absolute;
-  inset: 126px max(12px, env(safe-area-inset-right)) 118px
+  inset: 122px max(12px, env(safe-area-inset-right)) 116px
     max(12px, env(safe-area-inset-left));
   display: flex;
-  justify-content: space-between;
   align-items: stretch;
+  justify-content: space-between;
   gap: 12px;
   z-index: 2;
   pointer-events: none;
 }
 
-.vr-stage[hidden] {
-  display: none;
-}
-
-@media (max-width: 779px) {
-  .vr-stage {
-    inset: 164px max(8px, env(safe-area-inset-right)) 114px
+@media (max-width: 719px) {
+  .physical-stage {
+    inset: 168px max(8px, env(safe-area-inset-right)) 112px
       max(8px, env(safe-area-inset-left));
   }
 }
 
-.vr-column {
+.phys-col {
   display: grid;
   grid-template-rows: repeat(4, minmax(0, 1fr));
   gap: 10px;
-  width: clamp(118px, 21vw, 215px);
+  width: clamp(135px, 26vw, 255px);
   pointer-events: auto;
 }
 
-.vr-pad {
+.phys-rack {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+/* Drum Kit Layout: 3 Cymbals top row, 3 Drumheads bottom row */
+.phys-rack-drum-kit {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  padding: 8px 2%;
+}
+
+/* Electric Piano Layout: 8 playable keys along the lower half */
+.phys-rack-electric-piano {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-self: end;
+  height: clamp(170px, 42%, 280px);
+  gap: 6px;
+}
+
+/* Plucked Harp Layout: 8 vertical glowing strings across stage */
+.phys-rack-plucked-harp {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  height: 100%;
+  gap: 8px;
+}
+
+/* Bass Fretboard Layout: 6 horizontal strings/frets */
+.phys-rack-bass-lead {
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  align-self: center;
+  height: 88%;
+  gap: 8px;
+}
+
+/* Warm Pad Layout: 3x2 Harmonic Chord Pads */
+.phys-rack-warm-pad {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-self: end;
+  height: clamp(200px, 56%, 340px);
+  gap: 10px;
+}
+
+.phys-pad {
   position: relative;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 10px 14px;
+  gap: 3px;
+  padding: 10px;
   border-radius: var(--radius-lg);
-  background: rgba(12, 17, 29, 0.56);
+  background: rgba(12, 17, 29, 0.52);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1.5px solid rgba(148, 163, 184, 0.28);
-  text-align: left;
+  border: 1.5px solid rgba(148, 163, 184, 0.34);
   cursor: pointer;
   user-select: none;
-  transition: transform 0.1s ease, border-color 0.12s ease,
+  text-align: center;
+  transition: transform 0.08s ease, border-color 0.12s ease,
     background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.vr-column-right .vr-pad {
-  align-items: flex-end;
-  text-align: right;
-}
-
-.vr-pad-tag {
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+.phys-pad-sub {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  opacity: 0.85;
+  color: var(--text-secondary);
 }
 
-.vr-pad-title {
-  font-size: clamp(0.86rem, 1.8vw, 1.05rem);
+.phys-pad-label {
+  font-size: clamp(0.85rem, 1.8vw, 1.08rem);
   font-weight: 800;
   line-height: 1.15;
 }
 
-.vr-pad-sub {
-  font-size: 0.68rem;
-  color: var(--text-secondary);
+/* Circular Physical Drumheads & Metallic Cymbals */
+.phys-drum {
+  border-radius: 50%;
+  aspect-ratio: 1 / 1;
+  width: min(100%, 195px);
+  max-height: 100%;
+  justify-self: center;
+  align-self: center;
+  box-shadow: inset 0 0 22px rgba(255, 255, 255, 0.08);
 }
 
-/* Pad Accent Colors */
-.vr-pad-hihat {
-  border-color: rgba(250, 204, 21, 0.45);
-}
-.vr-pad-hihat .vr-pad-tag {
-  color: #fde047;
-}
-
-.vr-pad-snare {
-  border-color: rgba(249, 115, 22, 0.48);
-}
-.vr-pad-snare .vr-pad-tag {
-  color: #fdba74;
+.phys-col-drums .phys-drum {
+  border-radius: 24px;
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
 }
 
-.vr-pad-tom {
-  border-color: rgba(244, 63, 94, 0.48);
-}
-.vr-pad-tom .vr-pad-tag {
-  color: #fda4af;
-}
-
-.vr-pad-kick {
-  border-color: rgba(236, 72, 153, 0.5);
-}
-.vr-pad-kick .vr-pad-tag {
-  color: #f9a8d4;
+.phys-cymbal {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(250, 204, 21, 0.22),
+    rgba(120, 80, 12, 0.42) 68%,
+    rgba(250, 204, 21, 0.52)
+  );
+  border-color: rgba(250, 204, 21, 0.68);
 }
 
-.vr-pad-jazz {
-  border-color: rgba(34, 211, 238, 0.5);
-}
-.vr-pad-jazz .vr-pad-tag {
-  color: #67e8f9;
-}
-
-.vr-pad-bass {
-  border-color: rgba(16, 185, 129, 0.5);
-}
-.vr-pad-bass .vr-pad-tag {
-  color: #6ee7b7;
+.phys-snare {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(248, 250, 252, 0.22),
+    rgba(249, 115, 22, 0.28)
+  );
+  border-color: rgba(251, 146, 60, 0.68);
 }
 
-.vr-pad-harp {
-  border-color: rgba(168, 85, 247, 0.5);
-}
-.vr-pad-harp .vr-pad-tag {
-  color: #d8b4fe;
-}
-
-.vr-pad-pad {
-  border-color: rgba(99, 102, 241, 0.5);
-}
-.vr-pad-pad .vr-pad-tag {
-  color: #a5b4fc;
+.phys-tom {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(244, 63, 94, 0.22),
+    rgba(30, 16, 28, 0.6)
+  );
+  border-color: rgba(244, 63, 94, 0.68);
 }
 
-.vr-pad.is-vr-hover {
+.phys-kick {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(236, 72, 153, 0.26),
+    rgba(20, 12, 28, 0.72)
+  );
+  border-color: rgba(236, 72, 153, 0.72);
+}
+
+/* Physical Piano Keys */
+.phys-piano-key {
+  height: 100%;
+  justify-content: flex-end;
+  padding-bottom: 14px;
+  border-radius: 6px 6px 12px 12px;
+  background: linear-gradient(
+    to bottom,
+    rgba(241, 245, 249, 0.72),
+    rgba(203, 213, 225, 0.62)
+  );
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  color: #0f172a;
+}
+
+.phys-piano-key .phys-pad-sub {
+  color: #475569;
+}
+
+.phys-piano-key.is-sharp {
+  height: 72%;
+  align-self: start;
+  background: linear-gradient(
+    to bottom,
+    rgba(15, 23, 42, 0.9),
+    rgba(30, 41, 59, 0.85)
+  );
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #f8fafc;
+}
+
+.phys-piano-key.is-sharp .phys-pad-sub {
+  color: #94a3b8;
+}
+
+.phys-key-jazz {
+  border-radius: 14px 10px 10px 14px;
+  background: linear-gradient(
+    to right,
+    rgba(34, 211, 238, 0.16),
+    rgba(226, 232, 240, 0.34)
+  );
+  border-color: rgba(34, 211, 238, 0.62);
+}
+
+/* Physical Harp Strings */
+.phys-harp-string {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    transparent 42%,
+    rgba(168, 85, 247, 0.85) 50%,
+    transparent 58%
+  );
+  border: 1px dashed rgba(168, 85, 247, 0.25);
+  justify-content: flex-end;
+  padding-bottom: 14px;
+}
+
+/* Physical Bass Fretboard */
+.phys-bass-fret {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 0 22px;
+  border-radius: 12px;
+  background: linear-gradient(
+    to bottom,
+    transparent 44%,
+    rgba(16, 185, 129, 0.72) 50%,
+    transparent 56%
+  );
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+/* Physical Warm Chord Pads */
+.phys-chord-pad {
+  background: linear-gradient(
+    135deg,
+    rgba(99, 102, 241, 0.28),
+    rgba(15, 23, 42, 0.64)
+  );
+  border-color: rgba(129, 140, 248, 0.58);
+}
+
+/* Interactive Hover & Strike States */
+.phys-pad.is-vr-hover {
   transform: scale(1.03);
-  background: rgba(24, 34, 56, 0.78);
   border-color: #ffffff;
-  box-shadow: 0 0 22px rgba(34, 211, 238, 0.32);
+  box-shadow: 0 0 24px rgba(34, 211, 238, 0.45);
 }
 
-.vr-pad.is-vr-struck,
-.vr-pad:active {
+.phys-pad.is-vr-struck,
+.phys-pad:active {
   transform: scale(0.95);
-  background: rgba(16, 185, 129, 0.42);
-  border-color: #34d399;
-  box-shadow: 0 0 32px rgba(16, 185, 129, 0.65);
+  background: rgba(16, 185, 129, 0.68) !important;
+  border-color: #34d399 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 36px rgba(16, 185, 129, 0.8) !important;
+}
+
+.phys-pad.is-vr-struck .phys-pad-sub {
+  color: #ecfdf5 !important;
 }
 
 /* Standby & Error */

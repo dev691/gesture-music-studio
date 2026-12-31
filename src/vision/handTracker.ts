@@ -174,6 +174,7 @@ export class HandTracker {
   private rafId: number | null = null;
   private runToken = 0;
   private lastVideoTime = -1;
+  private lastRunPerfMs = 0;
   private lastInferenceTimestampMs = 0;
   private extractorStates = new Map<string, ExtractorState>();
 
@@ -242,6 +243,7 @@ export class HandTracker {
 
       this.extractorStates.clear();
       this.lastVideoTime = -1;
+      this.lastRunPerfMs = 0;
       this.setStatus('running');
       this.scheduleNextFrame(token);
     } catch (err) {
@@ -265,6 +267,7 @@ export class HandTracker {
     this.stopStreamOnly();
     this.extractorStates.clear();
     this.lastVideoTime = -1;
+    this.lastRunPerfMs = 0;
 
     if (this.status !== 'idle') {
       this.setStatus('idle');
@@ -338,9 +341,9 @@ export class HandTracker {
           },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
+          minHandDetectionConfidence: 0.35,
+          minHandPresenceConfidence: 0.35,
+          minTrackingConfidence: 0.35,
         });
       } catch {
         // Fallback to CPU delegate when WebGL/GPU initialization fails on restricted devices.
@@ -351,9 +354,9 @@ export class HandTracker {
           },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
+          minHandDetectionConfidence: 0.35,
+          minHandPresenceConfidence: 0.35,
+          minTrackingConfidence: 0.35,
         });
       }
     })();
@@ -375,9 +378,15 @@ export class HandTracker {
       if (token !== this.runToken || this.status !== 'running') {
         return;
       }
-      this.processVideoFrame();
-      if (token === this.runToken && this.status === 'running') {
-        this.scheduleNextFrame(token);
+      try {
+        this.processVideoFrame();
+      } catch (err) {
+        // Never allow a transient frame or MediaPipe error to kill the tracking loop
+        console.warn('[HandTracker] Frame processing error:', err);
+      } finally {
+        if (token === this.runToken && this.status === 'running') {
+          this.scheduleNextFrame(token);
+        }
       }
     });
   }
@@ -392,14 +401,21 @@ export class HandTracker {
       return;
     }
 
+    if (this.videoElement.paused) {
+      void this.videoElement.play().catch(() => undefined);
+    }
+
+    const perfNow = performance.now();
     const videoTime = this.videoElement.currentTime;
-    if (videoTime === this.lastVideoTime) {
+    // Run on every new video frame, or at least ~30fps if a driver stalls currentTime
+    if (videoTime === this.lastVideoTime && perfNow - this.lastRunPerfMs < 33) {
       return;
     }
     this.lastVideoTime = videoTime;
+    this.lastRunPerfMs = perfNow;
 
-    // MediaPipe VIDEO mode requires strictly increasing timestamps in ms.
-    const nowMs = Math.max(performance.now(), this.lastInferenceTimestampMs + 1);
+    // MediaPipe VIDEO mode requires strictly increasing integer timestamps in ms.
+    const nowMs = Math.max(Math.round(perfNow), this.lastInferenceTimestampMs + 1);
     this.lastInferenceTimestampMs = nowMs;
 
     const result = this.landmarker.detectForVideo(this.videoElement, nowMs);

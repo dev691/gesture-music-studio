@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#0a0c12" />
     <meta
       name="description"
-      content="Zero-click full-screen VR hand-gesture musical studio with drums, jazz instruments, and real-time pitch, pace, and tone control."
+      content="Zero-click full-screen VR hand-gesture musical studio with physical on-screen drums, piano keys, harp strings, and bass."
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta
@@ -35,10 +35,10 @@
         <canvas
           id="gesture-canvas"
           class="gesture-canvas"
-          aria-label="Hand tracking skeleton and air-touch overlay"
+          aria-label="Hand tracking skeleton and strike reticle overlay"
         ></canvas>
 
-        <!-- Top Floating Header + On-Screen Air-Touch Setting Tiles -->
+        <!-- Top Floating Header + Gesture-Only Setting Tiles -->
         <div class="hud-top-stack">
           <header class="studio-header">
             <div class="brand-group">
@@ -106,23 +106,13 @@
             aria-label="Gesture-Controlled Settings (Point or Pinch in mid-air)"
           >
             <button
-              id="tile-stage-mode"
-              type="button"
-              class="air-tile is-on"
-              aria-label="Toggle VR Stage or Free Air Synth"
-            >
-              <span class="air-tile-kicker">Stage</span>
-              <span id="tile-stage-mode-value" class="air-tile-value">VR Stage</span>
-            </button>
-
-            <button
               id="tile-preset"
               type="button"
-              class="air-tile"
-              aria-label="Cycle Free Synth Instrument"
+              class="air-tile is-on"
+              aria-label="Cycle Physical Instrument"
             >
-              <span class="air-tile-kicker">Synth</span>
-              <span id="tile-preset-value" class="air-tile-value">Drum Kit</span>
+              <span class="air-tile-kicker">Instrument</span>
+              <span id="tile-preset-value" class="air-tile-value">Drum + Jazz</span>
             </button>
 
             <button
@@ -141,7 +131,7 @@
               class="air-tile"
               aria-label="Toggle Pitch Mode"
             >
-              <span class="air-tile-kicker">Pitch</span>
+              <span class="air-tile-kicker">Pitch Mode</span>
               <span id="tile-pitch-mode-value" class="air-tile-value">Quantized</span>
             </button>
 
@@ -167,67 +157,20 @@
           </nav>
         </div>
 
-        <!-- Visible On-Screen VR Instruments (Strike in mid-air to play!) -->
+        <!-- Dynamic Physical Instrument Overlay (Drum Kit, Piano Keys, Harp Strings, Bass Frets, etc.) -->
         <section
-          id="vr-stage"
-          class="vr-stage"
-          aria-label="Virtual Reality Instrument Hit Zones"
-        >
-          <div class="vr-column vr-column-left" aria-label="VR Drum Kit">
-            <button type="button" class="vr-pad vr-pad-hihat" data-vr-zone="hihat">
-              <span class="vr-pad-tag">DRUMS</span>
-              <strong class="vr-pad-title">Hi-Hat</strong>
-              <span class="vr-pad-sub">Crisp Metallic</span>
-            </button>
-            <button type="button" class="vr-pad vr-pad-snare" data-vr-zone="snare">
-              <span class="vr-pad-tag">DRUMS</span>
-              <strong class="vr-pad-title">Snare</strong>
-              <span class="vr-pad-sub">Snap &amp; Crack</span>
-            </button>
-            <button type="button" class="vr-pad vr-pad-tom" data-vr-zone="tom">
-              <span class="vr-pad-tag">DRUMS</span>
-              <strong class="vr-pad-title">Tom</strong>
-              <span class="vr-pad-sub">Tuned Perc</span>
-            </button>
-            <button type="button" class="vr-pad vr-pad-kick" data-vr-zone="kick">
-              <span class="vr-pad-tag">DRUMS</span>
-              <strong class="vr-pad-title">Kick</strong>
-              <span class="vr-pad-sub">Deep Bass</span>
-            </button>
-          </div>
-
-          <div class="vr-column vr-column-right" aria-label="VR Jazz and Synth Instruments">
-            <button type="button" class="vr-pad vr-pad-jazz" data-vr-zone="jazz-piano">
-              <span class="vr-pad-tag">JAZZ</span>
-              <strong class="vr-pad-title">Jazz Piano</strong>
-              <span class="vr-pad-sub">7th Chords</span>
-            </button>
-            <button type="button" class="vr-pad vr-pad-bass" data-vr-zone="jazz-bass">
-              <span class="vr-pad-tag">JAZZ</span>
-              <strong class="vr-pad-title">Jazz Bass</strong>
-              <span class="vr-pad-sub">Walking Groove</span>
-            </button>
-            <button type="button" class="vr-pad vr-pad-harp" data-vr-zone="harp-pluck">
-              <span class="vr-pad-tag">STRINGS</span>
-              <strong class="vr-pad-title">Harp Pluck</strong>
-              <span class="vr-pad-sub">Bright Melody</span>
-            </button>
-            <button type="button" class="vr-pad vr-pad-pad" data-vr-zone="warm-pad">
-              <span class="vr-pad-tag">SYNTH</span>
-              <strong class="vr-pad-title">Warm Pad</strong>
-              <span class="vr-pad-sub">Lush Harmony</span>
-            </button>
-          </div>
-        </section>
+          id="physical-stage"
+          class="physical-stage"
+          aria-label="Physical On-Screen Instrument Interface"
+        ></section>
 
         <!-- Standby Card (Auto-hides immediately when camera starts) -->
         <div id="stage-placeholder" class="stage-placeholder">
           <div class="placeholder-card">
-            <p class="placeholder-title">Initializing Camera &amp; VR Stage...</p>
+            <p class="placeholder-title">Initializing Camera &amp; Instruments...</p>
             <p class="placeholder-desc">
-              Raise your hands to strike the <strong>Drums</strong> (left) or
-              <strong>Jazz &amp; Synth</strong> pads (right). Point at top tiles
-              to change settings hands-free.
+              Strike any key, drumhead, or string on screen with your hand. Point
+              at top tiles to swap instruments hands-free.
             </p>
           </div>
         </div>
@@ -285,7 +228,7 @@
               <span id="note-label" class="note-label">--</span>
               <span id="note-freq" class="note-freq">0 Hz</span>
               <span class="note-divider" aria-hidden="true">•</span>
-              <span id="finger-label" class="finger-label">VR Strike Ready</span>
+              <span id="finger-label" class="finger-label">Strike Ready</span>
             </div>
 
             <div id="handedness-pill" class="handedness-pill" hidden>
@@ -326,7 +269,7 @@
           </div>
 
           <p class="gesture-micro-guide">
-            Strike Drums (left) or Jazz/Synth (right) in mid-air • Point at top tiles to change settings • Palm openness = Tone • Speed = Pace
+            Strike keys, drums, or strings in mid-air • Point at top tiles to swap instrument • Palm openness = Tone • Speed = Pace
           </p>
         </footer>
       </main>

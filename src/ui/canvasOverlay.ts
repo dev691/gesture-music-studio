@@ -101,6 +101,7 @@ export class CanvasOverlay {
         this.drawSkeleton(handFrame.landmarks, transform, handFrame.triggerActive, isSecondary);
         this.drawPinchIndicator(handFrame, transform);
         this.drawLandmarks(handFrame.landmarks, transform, handFrame, isSecondary);
+        this.drawStrikeReticle(handFrame.landmarks[8], transform, isSecondary);
       });
     }
 
@@ -182,12 +183,12 @@ export class CanvasOverlay {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = triggerActive ? 3 : 2.2;
+    ctx.lineWidth = triggerActive ? 4 : 3;
     ctx.strokeStyle = triggerActive
-      ? 'rgba(16, 185, 129, 0.88)'
+      ? 'rgba(16, 185, 129, 0.95)'
       : isSecondary
-        ? 'rgba(168, 85, 247, 0.78)'
-        : 'rgba(34, 211, 238, 0.72)';
+        ? 'rgba(168, 85, 247, 0.9)'
+        : 'rgba(34, 211, 238, 0.9)';
     ctx.shadowColor = triggerActive
       ? 'rgba(16, 185, 129, 0.45)'
       : isSecondary
@@ -299,6 +300,30 @@ export class CanvasOverlay {
         ctx.stroke();
       }
     }
+    ctx.restore();
+  }
+
+  private drawStrikeReticle(
+    tip: Point3D | undefined,
+    transform: CoverTransform,
+    isSecondary: boolean
+  ): void {
+    if (!tip) return;
+    const pt = this.projectPoint(tip, transform);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 13, 0, Math.PI * 2);
+    ctx.strokeStyle = isSecondary ? '#f59e0b' : '#22d3ee';
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = isSecondary ? '#f59e0b' : '#22d3ee';
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
     ctx.restore();
   }
 
