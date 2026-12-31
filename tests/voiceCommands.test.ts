@@ -23,16 +23,27 @@ describe('parseVoiceCommand', () => {
       type: 'set-menu',
       open: true,
     });
+    expect(parseVoiceCommand('G.M.S., open menu!')).toEqual({
+      type: 'set-menu',
+      open: true,
+    });
+    expect(parseVoiceCommand('GMS open instrument')).toEqual({
+      type: 'set-menu',
+      open: false,
+    });
   });
 
-  it('parses instrument, music, guide, volume, and mirror voice commands', () => {
-    expect(parseVoiceCommand('open DJ pad')).toEqual({
+  it('parses instrument, music, guide, volume, fullscreen, and mirror voice commands', () => {
+    expect(parseVoiceCommand('GMS open DJ pad')).toEqual({
       type: 'preset',
       preset: 'dj-pad',
     });
-    expect(parseVoiceCommand('play electric piano')).toEqual({
+    expect(parseVoiceCommand('GMS open keyboard')).toEqual({
       type: 'preset',
       preset: 'electric-piano',
+    });
+    expect(parseVoiceCommand('GMS full screen')).toEqual({
+      type: 'fullscreen-toggle',
     });
     expect(parseVoiceCommand('guide on')).toEqual({
       type: 'guide',

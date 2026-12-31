@@ -142,6 +142,8 @@ function initStudio(): void {
 
   let facingMode: CameraFacingMode = 'user';
   let isMirrored = false;
+  let isStageFullscreen = false;
+  let pendingNativeFullscreen = false;
   let isCameraRunning = false;
   let isToggling = false;
   let menuOpen = false;
@@ -206,10 +208,21 @@ function initStudio(): void {
   const handleGlobalGestureUnlock = (event?: Event) => {
     void tryUnlockAudio();
     if (
-      event instanceof KeyboardEvent &&
-      (event.key === 'c' || event.key === 'C' || event.key === 'm' || event.key === 'M')
+      pendingNativeFullscreen &&
+      !document.fullscreenElement &&
+      document.documentElement.requestFullscreen
     ) {
-      setMenuOpen(!menuOpen);
+      pendingNativeFullscreen = false;
+      void document.documentElement.requestFullscreen().catch(() => {
+        // Cinema Fullscreen CSS layout stays active regardless
+      });
+    }
+    if (event instanceof KeyboardEvent) {
+      if (event.key === 'c' || event.key === 'C' || event.key === 'm' || event.key === 'M') {
+        setMenuOpen(!menuOpen);
+      } else if (event.key === 'f' || event.key === 'F') {
+        void toggleFullscreen();
+      }
     }
   };
   window.addEventListener('pointerdown', handleGlobalGestureUnlock, { passive: true });
@@ -319,6 +332,9 @@ function initStudio(): void {
           break;
         case 'preset':
           selectPresetById(action.preset);
+          if (menuOpen) {
+            setMenuOpen(false);
+          }
           break;
         case 'guide':
           if (guidedCoach.isEnabled() !== action.enabled) {
@@ -340,16 +356,21 @@ function initStudio(): void {
         case 'mirror-toggle':
           toggleMirror();
           break;
+        case 'fullscreen-toggle':
+          void toggleFullscreen();
+          break;
       }
     },
     onStateChange: (active, supported) => {
-      voiceToggleBtnEl.classList.toggle('is-active', active);
-      voiceToggleBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
-      voiceToggleLabelEl.textContent = !supported
+      const label = !supported
         ? 'Voice: N/A'
         : active
           ? 'Voice: Listening'
           : 'Voice: Off';
+      voiceToggleBtnEl.classList.toggle('is-active', active);
+      voiceToggleBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
+      voiceToggleLabelEl.textContent = label;
+      radialMenu.setItemValue('rad-voice', !supported ? 'N/A' : active ? 'Listening' : 'Off');
     }
   });
 
@@ -373,10 +394,12 @@ function initStudio(): void {
     onCloseRequest: () => setMenuOpen(false),
     items: [
       { id: 'rad-preset', kicker: 'Instrument', value: 'DJ Launchpad', onActivate: cyclePreset },
+      { id: 'rad-fullscreen', kicker: 'Display', value: 'Fullscreen', onActivate: () => void toggleFullscreen() },
       { id: 'rad-vol-up', kicker: 'Sound', value: 'Vol + (80%)', onActivate: () => applyVolume(volumePercent + 10) },
       { id: 'rad-scale', kicker: 'Scale', value: 'Jazz Dorian', onActivate: cycleScale },
       { id: 'rad-music', kicker: 'BG Music', value: 'Off', onActivate: () => void cycleMusic() },
       { id: 'rad-guide', kicker: 'Guide', value: 'Off', onActivate: toggleGuidedMode },
+      { id: 'rad-voice', kicker: 'Voice', value: 'Off', onActivate: () => voiceCommands.toggle() },
       { id: 'rad-pitch', kicker: 'Pitch', value: 'Quantized', onActivate: togglePitchMode },
       { id: 'rad-vol-down', kicker: 'Sound', value: 'Vol − (80%)', onActivate: () => applyVolume(volumePercent - 10) },
       { id: 'rad-pulse', kicker: 'Pace Pulse', value: 'Pulse Off', onActivate: togglePulse },
@@ -438,36 +461,53 @@ function initStudio(): void {
   });
 
   function syncFullscreenButton(): void {
-    const isFs = Boolean(document.fullscreenElement);
+    const isFs = isStageFullscreen || Boolean(document.fullscreenElement);
+    stageViewportEl.classList.toggle('is-cinema-fullscreen', isFs);
     fullscreenBtnEl.setAttribute('aria-pressed', isFs ? 'true' : 'false');
     fullscreenBtnEl.classList.toggle('is-active', isFs);
     fullscreenLabelEl.textContent = isFs ? 'Exit Full' : 'Fullscreen';
+    radialMenu.setItemValue('rad-fullscreen', isFs ? 'Exit Full' : 'Fullscreen');
+  }
+
+  async function toggleFullscreen(forceNext?: boolean): Promise<void> {
+    const currentlyFull = isStageFullscreen || Boolean(document.fullscreenElement);
+    const nextFs = typeof forceNext === 'boolean' ? forceNext : !currentlyFull;
+    isStageFullscreen = nextFs;
+    syncFullscreenButton();
+
+    try {
+      if (nextFs) {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        pendingNativeFullscreen = false;
+      } else {
+        pendingNativeFullscreen = false;
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      }
+    } catch {
+      // Finger-pointing (rAF) or voice activation hides HUD into Cinema Fullscreen immediately;
+      // arm native OS fullscreen for next direct pointer/key gesture if allowed.
+      pendingNativeFullscreen = nextFs;
+    }
+    syncFullscreenButton();
   }
 
   async function tryRequestFullscreen(): Promise<void> {
-    try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch {
-      // Viewport remains full-screen 100dvh even if Fullscreen API requires a tap
-    }
-    syncFullscreenButton();
+    await toggleFullscreen(true);
   }
 
-  fullscreenBtnEl.addEventListener('click', async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore if restricted
+  fullscreenBtnEl.addEventListener('click', () => {
+    void toggleFullscreen();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) {
+      isStageFullscreen = false;
     }
     syncFullscreenButton();
   });
-  document.addEventListener('fullscreenchange', syncFullscreenButton);
 
   function applyMirroring(mirrored: boolean): void {
     isMirrored = mirrored;

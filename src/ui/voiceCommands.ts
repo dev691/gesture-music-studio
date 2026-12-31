@@ -7,25 +7,33 @@ export type VoiceCommandAction =
   | { type: 'guide'; enabled: boolean }
   | { type: 'volume-delta'; delta: number }
   | { type: 'music'; trackId: BackingTrackId }
-  | { type: 'mirror-toggle' };
+  | { type: 'mirror-toggle' }
+  | { type: 'fullscreen-toggle' };
 
 /**
  * Pure transcript parser turning spoken commands into studio actions.
  */
 export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | null {
-  let text = rawTranscript.toLowerCase().trim();
+  let text = rawTranscript
+    .toLowerCase()
+    .replace(/[.,!?;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return null;
 
-  // Strip optional wake-word prefixes ("GMS ...", "G M S ...", "Gesture Music ...")
-  text = text.replace(/^(?:g\s*m\s*s|gms|gesture music)\s+/, '').trim();
+  // Strip optional wake-word prefixes ("GMS ...", "G M S ...", "Hey GMS ...", "Gesture Music ...")
+  text = text
+    .replace(/^(?:hey\s+|ok\s+)?(?:g\s*m\s*s|gms|gesture music(?:\s+studio)?)\s+/, '')
+    .trim();
   if (!text) return null;
 
-  // Mode switching
+  // Mode switching (Cursor / Menu Mode vs Instrument / Play Mode)
   if (
     text.includes('cursor mode') ||
     text.includes('open cursor') ||
     text.includes('open menu') ||
     text.includes('show menu') ||
+    text.includes('menu mode') ||
     text === 'activate' ||
     text.includes('activate cursor')
   ) {
@@ -33,7 +41,9 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   }
   if (
     text.includes('instrument mode') ||
+    text.includes('open instrument') ||
     text.includes('play mode') ||
+    text.includes('back to instrument') ||
     text.includes('close cursor') ||
     text.includes('close menu') ||
     text.includes('hide menu')
@@ -41,17 +51,22 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
     return { type: 'set-menu', open: false };
   }
 
-  // Instrument presets
+  // Fullscreen display toggle
+  if (text.includes('fullscreen') || text.includes('full screen')) {
+    return { type: 'fullscreen-toggle' };
+  }
+
+  // Instrument presets (accept "open DJ pad", "open keyboard", "piano", etc.)
   if (text.includes('dj') || text.includes('launchpad') || text.includes('beat pad')) {
     return { type: 'preset', preset: 'dj-pad' };
   }
-  if (text.includes('drum kit') || text.includes('drums')) {
-    return { type: 'preset', preset: 'drum-kit' };
-  }
-  if (text.includes('drum jazz') || text.includes('drum and jazz')) {
+  if (text.includes('drum jazz') || text.includes('drum and jazz') || text.includes('jazz pad')) {
     return { type: 'preset', preset: 'drum-jazz' };
   }
-  if (text.includes('piano')) {
+  if (text.includes('drum kit') || text.includes('drums') || text.includes('drum')) {
+    return { type: 'preset', preset: 'drum-kit' };
+  }
+  if (text.includes('piano') || text.includes('keyboard') || text.includes('keys')) {
     return { type: 'preset', preset: 'electric-piano' };
   }
   if (text.includes('harp')) {
@@ -60,7 +75,7 @@ export function parseVoiceCommand(rawTranscript: string): VoiceCommandAction | n
   if (text.includes('bass')) {
     return { type: 'preset', preset: 'bass-lead' };
   }
-  if (text.includes('warm pad') || text.includes('synth pad')) {
+  if (text.includes('warm pad') || text.includes('synth pad') || text.includes('synth')) {
     return { type: 'preset', preset: 'warm-pad' };
   }
 
